@@ -9,7 +9,7 @@
 - **To merge:** a PR needs approval from a maintainer other than its author, and CI must pass. [GOVERNANCE.md](GOVERNANCE.md) covers the owner's exception and AI reviews. If behavior changes, add a test that fails without your change and passes with it.
 - **Security rules:** never put tokens, signed URLs, `requestState`, file contents or exception messages in responses or logs. Finish all checks and approvals before causing side effects, and never mix users' data.
 - **AI use:** you can use AI, and you don't need to disclose it. Make sure you understand the change, and report only checks you actually ran. A person must review AI-written issues, PRs and comments before they're posted, except for work the owner has delegated.
-- **Language:** issues, PRs, code and code comments can be in English. The docs are in Korean; if you can't write Korean, describe the change in English in your PR and a maintainer will update the docs.
+- **Language:** issues, PRs, code and code comments can be in English. `README.md` is in English and `README.ko.md` is in Korean, so update both when you change the content. The other docs are mainly in Korean; if you can't write Korean, describe the change in English in your PR and a maintainer will update the docs.
 - **License:** this project uses the [Apache License 2.0](LICENSE). Unless you say otherwise, contributions you intentionally submit are under the same license (section 5). Only submit work you have the right to contribute. If it includes code from elsewhere, give its source and license in the PR.
 - **Vulnerabilities:** [report them privately](SECURITY.md), never in a public issue.
 
@@ -86,7 +86,7 @@ uv run ruff check .
 
 - **PR 하나에는 이슈 하나만** 다루고, 본문에 `Closes #123`을 적습니다. 관련 없는 정리나 포맷 변경은 넣지 않습니다.
 - 동작을 바꿨다면 **수정 전에는 실패하고 수정 후에는 통과하는 테스트**를 추가합니다.
-- 공개 API나 동작이 바뀌면 문서도 함께 고칩니다. 설계와 다르게 구현해야 하면 코드를 쓰기 전에 이슈에서 논의합니다.
+- 공개 API나 동작이 바뀌면 문서도 함께 고칩니다. README를 바꿀 때는 `README.md`(영어)와 `README.ko.md`(한국어)를 모두 고칩니다. 설계와 다르게 구현해야 하면 코드를 쓰기 전에 이슈에서 논의합니다.
 - 방향을 먼저 확인받고 싶으면 **Draft PR**을 올리세요.
 - PR은 하나의 커밋으로 합쳐(squash) 병합합니다. 제목은 `fix: ...`, `feat: ...`, `docs: ...`처럼 무엇이 바뀌는지 알 수 있게 영어로 씁니다.
 
