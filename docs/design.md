@@ -269,9 +269,10 @@ class ExtensionServer:
 
 기존 [구현 검토 노트](mcp-extensions-implementation-note.md)의 네 기능은 모두 포함합니다. 노트에 나온 Claude Directory 등록과 파일 호스트 승인은 코드로 해결할 수 없어 범위에서 제외합니다.
 
+**사용자 구분:** 로그인을 사용하면 클라이언트, 발급자(`iss`), `subject`로 사용자를 구분합니다. 클라이언트 ID와 `subject`는 유효한 유니코드 문자열이어야 합니다. 발급자를 지정하면 SDK가 사용하는 문자열 표현도 같은 검사를 거칩니다. 발급자가 있으면 타입은 정확히 `str`, `pydantic.AnyUrl`, `pydantic.AnyHttpUrl`, `pydantic.HttpUrl`, `pydantic_core.Url`, `pydantic_core.MultiHostUrl` 중 하나여야 합니다. 이미 확인한 발급자를 다른 URL 타입으로 다룬다면 `str(issuer)`로 바꿔 전달하세요. 주소 문자열이 이전과 같으면 기존 Task도 계속 조회할 수 있습니다. 발급자가 없으면 값을 넣지 말고, 문자열이나 URL이 아닌 값은 거부하세요. `AccessToken`의 `subject`는 기본 `str`, `claims`는 `None`이나 기본 `dict`여야 합니다. 토큰에 `subject`가 없거나 비어 있으면 도구와 Task 요청을 실행하지 않고 거부합니다. 이 검사를 끄는 옵션은 없습니다. `subject`가 없거나 빈 문자열 또는 공백만 있는 토큰으로 만든 Task는 업그레이드 전에 끝내세요. 서비스끼리 연결하면 `token_verifier`가 서비스마다 고정된 ID를 `subject`에 넣습니다. 여러 발급자를 쓴다면 `claims`에 `iss`도 넣어야 합니다. 도구 목록과 Skills는 모든 사용자에게 같으므로 이 검사를 하지 않습니다. 키트가 사용자 식별을 거부하면 서버 인스턴스마다 처음 한 번만 설정 안내를 기록합니다. SDK 식별자 조회 중 예외가 발생하면 첫 안내에 예외 타입 이름만 덧붙입니다. 로그에는 토큰이나 사용자 정보를 넣지 않습니다([#15](https://github.com/lsmman/mcp-extensions-kit/issues/15)).
+
 **v0.1의 알려진 한계 (독립 검토에서 확인)**
 
-- **사용자 구분은 토큰의 `subject`에 달려 있습니다.** `token_verifier`가 `AccessToken.subject`를 채우지 않으면 SDK는 OAuth 클라이언트 단위로 사용자를 구분합니다. 이 경우 같은 클라이언트를 쓰는 사람들은 Task, `requestState`, 업로드 상태를 함께 쓰게 됩니다. **여러 사용자가 쓰는 서버라면 반드시 `subject`를 채우세요.**
 - **사용자별 사용량 제한이 없습니다.** 인증된 사용자는 업로드 주소와 Task를 계속 만들 수 있습니다. 파일은 3시간, Task는 24시간 뒤에 정리됩니다. 필요하면 앞단에서 요청 수를 제한하세요.
 - **프로세스를 계속 종료시키는 Task에 재시도 횟수 제한이 없습니다.** 메모리 부족처럼 매번 서버를 죽이는 입력은 만료될 때까지 다시 실행될 수 있습니다.
 

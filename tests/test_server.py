@@ -34,6 +34,8 @@ from mcp.server.auth.settings import AuthSettings
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
 from mcp.shared.inbound import encode_header_value
+from pydantic import AnyHttpUrl, AnyUrl, HttpUrl
+from pydantic_core import MultiHostUrl, Url
 
 from mcp_extensions_kit import server as server_module
 from mcp_extensions_kit.contracts import FILES, SKILLS, TASKS
@@ -823,6 +825,47 @@ class Verifier:
 AUTH = AuthSettings(
     issuer_url="https://issuer.example.com", resource_server_url=None, validate_token_resource=False
 )
+
+
+@pytest.mark.parametrize("readme", ["README.md", "README.ko.md"])
+@pytest.mark.parametrize("validate_resource", [True, False])
+def test_readme_verifier_checks_the_resource(tmp_path, readme, validate_resource):
+    resource = BASE + "/mcp"
+    other = BASE + "/other"
+    overrides = {
+        "single": {}, "multiple": {"aud": [other, resource]}, "other": {"aud": other},
+        "missing": {"aud": None}, "mixed": {"aud": [resource, 1]}, "scope": {"scope": ["read"]},
+        "client": {"client_id": ["client"]}, "expiry": {"exp": "never"},
+    }
+
+    async def check_token(token):
+        return {
+            "aud": resource, "sub": "reader", "client_id": "client",
+            "iss": BASE, "exp": int(time.time()) + 600, **overrides[token],
+        }
+
+    doc = (Path(__file__).resolve().parents[1] / readme).read_text(encoding="utf-8")
+    blocks = (part.split("\n```", 1)[0] for part in doc.split("```python\n")[1:])
+    [example] = [code for code in blocks if "class MyTokenVerifier:" in code]
+    auth = AuthSettings(
+        issuer_url=BASE, resource_server_url=resource, validate_token_resource=validate_resource
+    )
+    namespace = {"check_token": check_token, "settings": auth}
+    exec(example, namespace)
+    assert namespace["RESOURCE_URL"] == resource
+    verifier = namespace["MyTokenVerifier"]()
+
+    async def main():
+        server, _ = build(tmp_path)
+        async with serving(server, auth=auth, token_verifier=verifier) as rpc:
+            for token in overrides:
+                status = 200 if token in ("single", "multiple") else 401
+                response = await rpc.as_(token=token).tool("plain_str", {})
+                assert response.status_code == status
+                if status == 200:
+                    assert (await verifier.verify_token(token)).resource == resource
+
+    anyio.run(main)
 
 
 def test_auth_needs_both_halves_and_allows_any_host(tmp_path):
@@ -2199,10 +2242,235 @@ def test_real_authentication_with_two_users(tmp_path):
     anyio.run(main)
 
 
+class SubjectVerifier:
+    """Two people sign in through one OAuth client. Any other token has whatever subject is set."""
+
+    def __init__(self, subject: Any) -> None:
+        self.subject = subject
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        subject = "alice" if token == "tok-alice" else self.subject
+        # model_construct skips validation, like a careless verifier could.
+        return AccessToken.model_construct(
+            token=token, client_id="shared-client", scopes=[], subject=subject
+        )
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [None, "", "  ", 7, ["alice"], b"alice"],
+    ids=["missing", "empty", "blank", "number", "list", "bytes"],
+)
+def test_a_token_without_a_subject_cannot_run_tools(tmp_path, caplog, subject):
+    watch_logs(caplog)
+    token = "tok-private-value"
+
+    async def main():
+        server, fx = build(tmp_path)
+        add_file_tools(server, fx)
+        async with serving(server, auth=AUTH, token_verifier=SubjectVerifier(subject)) as rpc:
+            who = rpc.as_(token=token)
+            calls = [
+                ("plain_str", {}),
+                ("approve", {"item": "x"}),
+                ("upload", {"doc": doc_meta(b"hello")}),
+                ("plan_inline", {"topic": "x"}),
+                ("plan", {"topic": "x"}),
+            ]
+            for name, arguments in calls:
+                r = await who.tool(name, arguments)
+                assert r.status_code == 400, (name, r.text)
+                assert error(r)["message"] == "Request not permitted" and token not in r.text
+            assert fx.started == [] and fx.runs == []
+            assert checkpoint_rows(tmp_path) == 0
+
+    anyio.run(main)
+    logs = [r.getMessage() for r in caplog.records if "subject" in r.getMessage()]
+    assert len(logs) == 1 and "token_verifier" in logs[0], "the developer is told once how to fix it"
+    assert token not in caplog.text and "shared-client" not in caplog.text
+
+
+class ChangingText(str):
+    def __str__(self):
+        self.calls = getattr(self, "calls", 0) + 1
+        return f"text-{self.calls}"
+
+
+class CustomUrl(HttpUrl):
+    pass
+
+
+class CustomClaims(dict):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("subject", "\ud800"), ("client_id", "\ud800"), ("iss", "\ud800"),
+        ("iss", 7), ("iss", ChangingText("text-1")), ("iss", CustomUrl(BASE)),
+        ("claims", CustomClaims(iss="issuer")), ("subject", ChangingText("reader")),
+    ],
+    ids=["subject", "client", "issuer", "issuer-type", "issuer-text", "issuer-url",
+         "claims-subtype", "subject-subtype"],
+)
+def test_identity_fields_require_valid_text(tmp_path, monkeypatch, field, value):
+    fields = {"subject": "reader", "client_id": "client", "claims": {"iss": "issuer"}}
+    if field == "iss":
+        fields["claims"] = {"iss": value}
+    else:
+        fields[field] = value
+    token = AccessToken.model_construct(token="test", scopes=[], **fields)
+    server = mk(tmp_path)
+    server.asgi_app(auth=AUTH, token_verifier=Verifier())
+    monkeypatch.setattr(server_module, "get_access_token", lambda: token)
+    monkeypatch.setattr(
+        server_module, "authenticated_principal", lambda ctx: pytest.fail("ID must be checked first")
+    )
+    with pytest.raises(MCPError, match="Request not permitted"):
+        server._principal(None)
+
+
+def test_refused_claims_log_once(tmp_path, monkeypatch, caplog):
+    server = mk(tmp_path)
+    server.asgi_app(auth=AUTH, token_verifier=Verifier())
+    token = AccessToken.model_construct(token="test", client_id="client", subject="reader", claims=[])
+    monkeypatch.setattr(server_module, "get_access_token", lambda: token)
+    for _ in range(2):
+        with pytest.raises(MCPError, match="Request not permitted"):
+            server._principal(None)
+    [record] = caplog.records
+    assert "token_verifier" in record.getMessage() and not record.args
+
+
+def test_identity_lookup_logs_only_exception_type_once(tmp_path, monkeypatch, caplog):
+    server = mk(tmp_path)
+
+    def fail(ctx):
+        raise RuntimeError("private detail")
+
+    monkeypatch.setattr(server_module, "authenticated_principal", fail)
+    for _ in range(2):
+        with pytest.raises(MCPError, match="Request not permitted"):
+            server._principal(None)
+    [record] = caplog.records
+    assert "RuntimeError" in record.getMessage() and "private detail" not in record.getMessage()
+    assert record.exc_info is None
+
+
+@pytest.mark.parametrize(
+    "issuer", [AnyUrl(BASE), AnyHttpUrl(BASE), HttpUrl(BASE), Url(BASE), MultiHostUrl(BASE), BASE, None],
+    ids=["any-url", "any-http-url", "http-url", "url", "multi-host-url", "text", "none"],
+)
+def test_valid_issuer_keeps_task_identity(tmp_path, issuer):
+    class IssuerVerifier(Verifier):
+        async def verify_token(self, token):
+            return AccessToken(
+                token=token, scopes=[], client_id="client", subject="reader",
+                claims={} if issuer is None else {"iss": issuer},
+            )
+
+    async def main():
+        server, _ = build(tmp_path)
+        async with serving(server, auth=AUTH, token_verifier=IssuerVerifier()) as rpc:
+            who = rpc.as_(token="test")
+            task_id = (await who.ok("plan", {"topic": "t"}))["taskId"]
+            expected = json.dumps(["client", str(issuer) if issuer is not None else None, "reader"],
+                                  separators=(",", ":"))
+            assert await server._store.get_task(task_id, expected) is not None
+            assert (await who.task("tasks/get", task_id)).status_code == 200
+
+    anyio.run(main)
+
+
+@pytest.mark.parametrize("subject", ["  reader  ", "\u200b", "사용자🙂", "e\u0301"])
+def test_valid_subjects_keep_their_stored_identity(tmp_path, subject):
+    async def main():
+        server, _ = build(tmp_path)
+        async with serving(server, auth=AUTH, token_verifier=SubjectVerifier(subject)) as rpc:
+            who = rpc.as_(token="test")
+            task_id = (await who.ok("plan", {"topic": "t"}))["taskId"]
+            expected = json.dumps(["shared-client", None, subject], separators=(",", ":"))
+            record = await server._store.get_task(task_id, expected)
+            assert record is not None and record.principal == expected
+            assert (await who.task("tasks/get", task_id)).status_code == 200
+
+    anyio.run(main)
+
+
+def test_an_older_protocol_version_does_not_skip_the_subject_check(tmp_path):
+    async def main():
+        server, fx = build(tmp_path)
+        async with serving(server, auth=AUTH, token_verifier=SubjectVerifier(None)) as rpc:
+            r = await rpc.as_(token="t").tool("plan_inline", {"topic": "x"}, version="2025-11-25")
+            assert "Request not permitted" in r.text and fx.runs == []
+
+    anyio.run(main)
+
+
+def test_the_tool_list_is_the_same_with_and_without_a_subject(tmp_path):
+    """It holds nothing about the user, so it is not refused."""
+
+    async def main():
+        server, _ = build(tmp_path)
+        async with serving(server, auth=AUTH, token_verifier=SubjectVerifier(None)) as rpc:
+            lists = [await rpc.as_(token=t).send("tools/list") for t in ("tok-alice", "tok-other")]
+            assert [r.status_code for r in lists] == [200, 200]
+            assert lists[0].json()["result"]["tools"] == lists[1].json()["result"]["tools"]
+
+    anyio.run(main)
+
+
+def test_people_without_a_subject_cannot_share_a_task(tmp_path):
+    """They would all look like one user, so the first of them may not even create a task."""
+
+    async def main():
+        server, fx = build(tmp_path)
+        async with serving(server, auth=AUTH, token_verifier=SubjectVerifier(None)) as rpc:
+            created = await rpc.as_(token="tok-person-1").tool("plan", {"topic": "private"})
+            assert created.status_code == 400, created.text
+            assert error(created)["message"] == "Request not permitted" and fx.runs == []
+
+    anyio.run(main)
+
+
+def test_task_methods_refuse_a_token_without_a_subject(tmp_path):
+    async def main():
+        server, _ = build(tmp_path)
+        async with serving(server, auth=AUTH, token_verifier=SubjectVerifier(None)) as rpc:
+            alice, nobody = rpc.as_(token="tok-alice"), rpc.as_(token="tok-other")
+            task_id = (await alice.ok("plan", {"topic": "t"}))["taskId"]
+            waiting = await poll(alice, task_id, "input_required")
+            answers = {next(iter(waiting["inputRequests"])): accept(name="mallory")}
+            for method, extra in (
+                ("tasks/get", {}),
+                ("tasks/update", {"inputResponses": answers}),
+                ("tasks/cancel", {}),
+            ):
+                r = await nobody.task(method, task_id, **extra)
+                assert r.status_code == 400 and error(r)["message"] == "Request not permitted", method
+            assert (await poll(alice, task_id, "input_required"))["inputRequests"]
+
+    anyio.run(main)
+
+
+def test_a_service_can_use_a_fixed_id_as_its_subject(tmp_path):
+    async def main():
+        server, _ = build(tmp_path)
+        async with serving(server, auth=AUTH, token_verifier=SubjectVerifier("service:billing")) as rpc:
+            service = rpc.as_(token="tok-service")
+            task_id = (await service.ok("plan", {"topic": "t"}))["taskId"]
+            assert (await poll(service, task_id, "input_required"))["status"] == "input_required"
+            other = await rpc.as_(token="tok-alice").task("tasks/get", task_id)
+            assert other.status_code == 400
+
+    anyio.run(main)
+
+
 def test_anonymous_cannot_be_forged_and_a_failing_principal_denies(tmp_path, monkeypatch):
     class Anon(Verifier):
         async def verify_token(self, token):
-            return AccessToken(token=token, client_id="anonymous", scopes=[], subject=None)
+            return AccessToken(token=token, client_id="anonymous", scopes=[], subject="anonymous")
 
     async def main():
         server, fx = build(tmp_path)

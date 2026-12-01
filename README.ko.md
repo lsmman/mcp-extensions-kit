@@ -198,7 +198,42 @@ uvicorn.run(app, host="127.0.0.1", port=8000, access_log=False)
 
 `access_log=False`를 유지하세요. 파일 주소를 아는 사람은 만료될 때까지 그 주소를 쓸 수 있는데, 접근 로그를 켜면 주소가 로그에 남습니다.
 
-인증 없이 실행하면 모든 요청을 같은 사용자(`anonymous`)로 처리하므로 로컬 주소에서만 실행할 수 있습니다. 외부에 공개하려면 `asgi_app(auth=..., token_verifier=...)`로 OAuth를 설정하세요. **모든 토큰에 사용자 ID(`subject`)가 있어야 합니다.** 없으면 같은 OAuth 클라이언트를 쓰는 사람들이 Task와 상태를 함께 쓰게 될 수 있습니다.
+인증 없이 실행하면 모든 요청을 같은 사용자(`anonymous`)로 처리하므로 로컬 주소에서만 실행할 수 있습니다. 외부에 공개하려면 `asgi_app(auth=..., token_verifier=...)`로 OAuth를 설정하세요. **`token_verifier`는 허용하는 모든 토큰에 `subject`를 넣어야 합니다.** 사용자마다 바뀌지 않고, 다른 사람에게 다시 쓰지 않는 ID를 사용하세요. 사용자 없이 서비스끼리 연결한다면 서비스마다 고정된 ID를 사용하세요. 클라이언트 ID와 `subject`는 유효한 유니코드 문자열이어야 합니다. 발급자를 지정하면 SDK가 사용하는 문자열 표현도 같은 검사를 거칩니다. 발급자가 있으면 타입은 정확히 `str`, `pydantic.AnyUrl`, `pydantic.AnyHttpUrl`, `pydantic.HttpUrl`, `pydantic_core.Url`, `pydantic_core.MultiHostUrl` 중 하나여야 합니다. 이미 확인한 발급자를 다른 URL 타입으로 다룬다면 `str(issuer)`로 바꿔 전달하세요. 주소 문자열이 이전과 같으면 기존 Task도 계속 조회할 수 있습니다. 발급자가 없으면 값을 넣지 말고, 문자열이나 URL이 아닌 값은 거부하세요. `AccessToken`의 `subject`는 기본 `str`, `claims`는 `None`이나 기본 `dict`여야 합니다. `subject`가 문자열이고 공백 이외의 문자를 하나 이상 포함해야 도구 호출과 Task 요청을 허용합니다. 같은 OAuth 클라이언트를 쓰는 사람들이 Task와 상태를 공유하는 일을 막기 위해서입니다. 도구 목록과 Skills는 모든 사용자에게 같으므로 이 검사를 거치지 않습니다.
+
+`subject`가 없거나 빈 문자열 또는 공백만 있는 토큰으로 만든 Task는 업그레이드한 뒤 이어갈 수 없으므로, 업그레이드하기 전에 끝내세요.
+
+아래 예제의 `settings`는 `resource_server_url`을 지정한 서버의 `AuthSettings`입니다. 이 URL은 `str()`로 문자열로 바꿔 사용하세요. `check_token`은 서명·발급자·만료 시각을 검증한 뒤 정수형 `exp`를 포함한 클레임 `dict`를 반환하고 검증에 실패하면 `None`을 반환하도록 구현하세요. 예제는 SDK의 리소스 검사를 꺼도 목록형 발급 대상의 모든 항목이 문자열인지, 그중에 서버 주소가 있는지 확인합니다.
+
+```python
+from mcp.server.auth.provider import AccessToken
+
+RESOURCE_URL = str(settings.resource_server_url)
+
+
+class MyTokenVerifier:
+    async def verify_token(self, token: str) -> AccessToken | None:
+        claims = await check_token(token)
+        if not isinstance(claims, dict):
+            return None
+        if not all(isinstance(claims.get(k), str) and claims[k].strip() for k in ("client_id", "iss", "sub")):
+            return None
+        scope = claims.get("scope", "")
+        if not isinstance(scope, str) or type(claims.get("exp")) is not int:
+            return None
+        aud = claims.get("aud")
+        audiences = aud if isinstance(aud, list) else [aud]
+        if not all(isinstance(a, str) for a in audiences) or RESOURCE_URL not in audiences:
+            return None
+        return AccessToken(
+            token=token,
+            client_id=claims["client_id"],
+            scopes=scope.split(),
+            expires_at=claims["exp"],
+            resource=RESOURCE_URL,
+            subject=claims["sub"],
+            claims=claims,
+        )
+```
 
 ## 전체 구조
 

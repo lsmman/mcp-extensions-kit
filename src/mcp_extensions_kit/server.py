@@ -41,6 +41,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import StateGraph
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.lowlevel import Server
@@ -51,7 +52,8 @@ from mcp.shared.inbound import decode_header_value
 from mcp.shared.tool_name_validation import TOOL_NAME_REGEX
 from mcp_types.jsonrpc import HEADER_MISMATCH, INVALID_REQUEST, METHOD_NOT_FOUND
 from mcp_types.version import is_version_at_least
-from pydantic import StrictStr, model_validator
+from pydantic import AnyHttpUrl, AnyUrl, HttpUrl, StrictStr, model_validator
+from pydantic_core import MultiHostUrl, Url
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 from starlette.applications import Starlette
@@ -339,8 +341,17 @@ def _control_only(exc: BaseException) -> bool:
     return isinstance(exc, BaseExceptionGroup) and all(_control_only(e) for e in exc.exceptions)
 
 
-def _denied() -> MCPError:
-    return MCPError(INVALID_REQUEST, "Request not permitted")
+_ISSUER_TYPES = (str, AnyUrl, AnyHttpUrl, HttpUrl, Url, MultiHostUrl)
+
+
+def _valid_id_text(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        str.encode(value, "utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 # --- Registered tools ---------------------------------------------------------------------------------
@@ -490,6 +501,7 @@ class ExtensionServer:
         self._built = False
         self._lifespan_used = False
         self._auth_on = False
+        self._identity_warned = False
         self._runners: dict[str, GraphRunner] = {}
         self._tasks: TaskManager | None = None
 
@@ -848,18 +860,46 @@ class ExtensionServer:
 
     # ---
 
+    def _identity_error(self, error_type: str | None = None) -> MCPError:
+        if not self._identity_warned:
+            self._identity_warned = True
+            message = (
+                "check token_verifier: provide valid client_id and issuer text, and set subject "
+                "to a non-blank stable user or service ID"
+            )
+            logger.error(f"{message} ({error_type})" if error_type else message)
+        return MCPError(INVALID_REQUEST, "Request not permitted")
+
     def _principal(self, ctx: Any) -> str:
+        if self._auth_on:
+            # The SDK serializes the subject and falls back to the client identity when it is missing.
+            token = get_access_token()
+            if token is None:
+                raise self._identity_error()
+            claims = token.claims if token.claims is not None else {}
+            if type(claims) is not dict:
+                raise self._identity_error()
+            issuer = claims.get("iss")
+            issuer_text = str(issuer) if type(issuer) in _ISSUER_TYPES else None
+            subject = token.subject
+            if (
+                type(subject) is not str
+                or not _valid_id_text(subject)
+                or not subject.strip()
+                or not _valid_id_text(token.client_id)
+                or (issuer is not None and not _valid_id_text(issuer_text))
+            ):
+                raise self._identity_error()
         try:
             principal = authenticated_principal(ctx)
         except Exception as exc:
-            logger.error("principal lookup failed (%s)", type(exc).__name__)
-            raise _denied() from None
+            raise self._identity_error(type(exc).__name__) from None
         if principal is None:
             if self._auth_on:
-                raise _denied()
+                raise self._identity_error()
             return ANONYMOUS
         if not self._auth_on or not isinstance(principal, str) or not principal or principal == ANONYMOUS:
-            raise _denied()
+            raise self._identity_error()
         return principal
 
     @staticmethod

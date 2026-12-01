@@ -198,7 +198,44 @@ uvicorn.run(app, host="127.0.0.1", port=8000, access_log=False)
 
 Keep `access_log=False`. Anyone with a file URL can use it until it expires, and access logs would record those URLs.
 
-Without authentication, every request is treated as coming from the same user (`anonymous`), so the server accepts only local addresses. To make it public, set up OAuth with `asgi_app(auth=..., token_verifier=...)`. **Every token needs a user ID (`subject`).** Without one, people using the same OAuth client can share tasks and state.
+Without authentication, every request is treated as coming from the same user (`anonymous`), so the server accepts only local addresses. To make it public, set up OAuth with `asgi_app(auth=..., token_verifier=...)`. **Your `token_verifier` must set `subject` in every token it accepts.** Use an ID that never changes for that user and is never given to anyone else. For connections between services with no user, use a fixed ID for the service. The client ID, subject and the SDK’s text representation of any issuer must be valid Unicode text. Tool calls and task requests are refused unless `subject` is a string containing at least one non-whitespace character. This keeps people using the same OAuth client from sharing tasks and state. The tool list and Skills are the same for every user and do not require a subject.
+
+If set, the issuer must have one of these exact types: `str`, `pydantic.AnyUrl`, `pydantic.AnyHttpUrl`, `pydantic.HttpUrl`, `pydantic_core.Url`, or `pydantic_core.MultiHostUrl`. If your verifier uses another URL type for an issuer it has already checked, pass `str(issuer)` instead. Existing tasks remain readable if the address text stays the same. Leave a missing issuer unset, and refuse values that are not text or URLs. In the `AccessToken`, `subject` must be a plain `str`, and `claims` must be `None` or a plain `dict`.
+
+Finish any tasks created with tokens whose subject was missing or blank before upgrading, because they cannot be continued afterwards.
+
+Here `settings` is the server’s `AuthSettings` with `resource_server_url` set. Convert that URL to text with `str()`. Implement `check_token` to verify the signature, issuer and expiry and return a claims `dict` with an integer `exp`, or `None` on failure. The example checks that every audience in a list is text and that the server is an audience, even when the SDK’s resource check is disabled.
+
+```python
+from mcp.server.auth.provider import AccessToken
+
+RESOURCE_URL = str(settings.resource_server_url)
+
+
+class MyTokenVerifier:
+    async def verify_token(self, token: str) -> AccessToken | None:
+        claims = await check_token(token)
+        if not isinstance(claims, dict):
+            return None
+        if not all(isinstance(claims.get(k), str) and claims[k].strip() for k in ("client_id", "iss", "sub")):
+            return None
+        scope = claims.get("scope", "")
+        if not isinstance(scope, str) or type(claims.get("exp")) is not int:
+            return None
+        aud = claims.get("aud")
+        audiences = aud if isinstance(aud, list) else [aud]
+        if not all(isinstance(a, str) for a in audiences) or RESOURCE_URL not in audiences:
+            return None
+        return AccessToken(
+            token=token,
+            client_id=claims["client_id"],
+            scopes=scope.split(),
+            expires_at=claims["exp"],
+            resource=RESOURCE_URL,
+            subject=claims["sub"],
+            claims=claims,
+        )
+```
 
 ## Architecture
 
