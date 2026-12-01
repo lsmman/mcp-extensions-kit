@@ -160,6 +160,8 @@ server.graph_tool(
 
 Clients that support Tasks get a `taskId` right away. They check progress with `tasks/get` and answer questions with `tasks/update`. For other clients, the graph runs within the request. After each answer, it continues from where it stopped.
 
+The node that asked a question runs again from the top, and the answer counts only for the exact question the user saw. If the question has changed, the user is asked again, and any later questions in that node may be too. If it keeps changing, the run stops with an error after asking 10 times. Build questions from saved state. Don't use the current time, random values or a new model reply in them.
+
 If the server stops, it resumes the task after restarting. Finished nodes don't run again, but **a node that was still running might**. If a node sends email, charges a card or changes another system, make sure it's safe to run twice.
 
 ### 4. Receive and return files (File Uploads)

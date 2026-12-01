@@ -29,13 +29,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
-from langgraph.types import Send, interrupt
+from langgraph.types import Command, Send, interrupt
 from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
 
 from mcp_extensions_kit import graph as graph_module
-from mcp_extensions_kit.contracts import INVALID_PARAMS, Completed, NeedsInput
+from mcp_extensions_kit.contracts import INVALID_PARAMS, Completed, NeedsInput, digest
 from mcp_extensions_kit.elicitation import FormRequest, UrlRequest
 from mcp_extensions_kit.graph import GraphRunner, UnsupportedInterrupt, ask_user
 
@@ -437,6 +437,275 @@ def test_parallel_questions_with_partial_answers_run_nothing(tmp_path, log):
     anyio.run(main)
 
 
+# --- A question that changes while the user answers ------------------------------------------------
+
+
+class Box(dict):
+    """Values a node reads while it runs, so they can change between two runs of the node."""
+
+
+def message_of(outcome: Any) -> str:
+    assert isinstance(outcome, NeedsInput), outcome
+    return next(iter(outcome.requests.values()))["params"]["message"]
+
+
+def build_act(box: Box, log: Log) -> StateGraph:
+    """One node: ask `box["question"]`, then act."""
+
+    def act(state: Free) -> Free:
+        answer = ask_user(box["question"])
+        log.add("acted")
+        return {"who": answer.action}
+
+    return linear(("act", act))
+
+
+OTHER_SCHEMA = {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param(form("Pay 10?"), form("Pay 500?"), id="message"),
+        pytest.param(form("Pay?"), FormRequest("Pay?", OTHER_SCHEMA), id="schema"),
+        pytest.param(
+            UrlRequest("Pay?", "https://example.com/10"),
+            UrlRequest("Pay?", "https://example.com/500"),
+            id="url",
+        ),
+        pytest.param(form("Pay?"), UrlRequest("Pay?", "https://example.com/10"), id="kind"),
+    ],
+)
+def test_an_answer_is_not_used_after_its_question_changed(tmp_path, log, before, after):
+    def reply(request: FormRequest | UrlRequest) -> dict[str, Any]:
+        if isinstance(request, UrlRequest):
+            return {"action": "accept"}
+        name = request.schema["required"][0]
+        return {"action": "accept", "content": {name: "yes"}}
+
+    async def main():
+        box, db = Box(question=before), tmp_path / "c.db"
+        async with runner_on(db, build_act(box, log)) as runner:
+            first = sole(await runner.advance("r1", {}, {}))
+
+        box["question"] = after
+        async with runner_on(db, build_act(box, log)) as runner:  # also after a restart
+            out = await runner.advance("r1", {}, {first: reply(before)})
+            second = sole(out)
+            assert second != first
+            assert out.requests[second] == after.to_wire()
+            assert log.counts()["acted"] == 0
+
+            # Sending the old answer again changes nothing.
+            assert sole(await runner.advance("r1", {}, {first: reply(before)})) == second
+            assert log.counts()["acted"] == 0
+
+            done = await runner.advance("r1", {}, {first: reply(before), second: reply(after)})
+            assert structured(done)["who"] == "accept"
+            assert log.counts()["acted"] == 1
+
+    anyio.run(main)
+
+
+def test_a_declined_question_is_asked_again_after_it_changed(log):
+    async def main():
+        box = Box(question=form("Pay 500?"))
+        runner = GraphRunner(build_act(box, log), InMemorySaver(), name="g")
+        first = sole(await runner.advance("r1", {}, {}))
+        box["question"] = form("Pay 10?")
+        out = await runner.advance("r1", {}, {first: {"action": "decline"}})
+        assert message_of(out) == "Pay 10?" and log.counts()["acted"] == 0
+
+    anyio.run(main)
+
+
+def build_pair(box: Box, log: Log) -> StateGraph:
+    """One node that asks two questions and then acts."""
+
+    def pair(state: Trail) -> Trail:
+        a = ask_user(form(box["a"]))
+        b = ask_user(form(box["b"]))
+        if box.get("boom"):
+            raise RuntimeError("boom")
+        log.add("acted")
+        return {"answers": [a.content["name"], b.content["name"]]}
+
+    return linear(("pair", pair), state=Trail)
+
+
+def test_when_the_first_question_changes_later_answers_are_not_used_for_it(tmp_path, log):
+    async def main():
+        box, db = Box(a="A1", b="B"), tmp_path / "c.db"
+        async with runner_on(db, build_pair(box, log)) as runner:
+            first = sole(await runner.advance("r1", {}, {}))
+            second = sole(await runner.advance("r1", {}, {first: accept("old a")}))
+
+        box["a"] = "A2"
+        async with runner_on(db, build_pair(box, log)) as runner:
+            out = await runner.advance("r1", {}, {second: accept("old b")})
+            assert message_of(out) == "A2"
+            out = await runner.advance("r1", {}, {sole(out): accept("new a")})
+            assert message_of(out) == "B", "the old answer came before the new first answer"
+            assert log.counts()["acted"] == 0
+            done = await runner.advance("r1", {}, {sole(out): accept("new b")})
+            assert structured(done)["answers"] == ["new a", "new b"]
+            assert log.counts()["acted"] == 1
+
+    anyio.run(main)
+
+
+def test_when_only_the_second_question_changes_the_first_answer_is_kept(log):
+    async def main():
+        box = Box(a="A", b="B1")
+        runner = GraphRunner(build_pair(box, log), InMemorySaver(), name="g")
+        first = sole(await runner.advance("r1", {}, {}))
+        second = sole(await runner.advance("r1", {}, {first: accept("a")}))
+        box["b"] = "B2"
+        out = await runner.advance("r1", {}, {second: accept("old b")})
+        assert message_of(out) == "B2" and log.counts()["acted"] == 0
+        done = await runner.advance("r1", {}, {sole(out): accept("new b")})
+        assert structured(done)["answers"] == ["a", "new b"]
+
+    anyio.run(main)
+
+
+def test_a_node_that_fails_after_a_changed_question_keeps_the_right_answers(log):
+    async def main():
+        box = Box(a="A1", b="B")
+        runner = GraphRunner(build_pair(box, log), InMemorySaver(), name="g")
+        first = sole(await runner.advance("r1", {}, {}))
+        box["a"] = "A2"
+        again = sole(await runner.advance("r1", {}, {first: accept("old a")}))
+        second = sole(await runner.advance("r1", {}, {again: accept("new a")}))
+        box["boom"] = True
+        with pytest.raises(RuntimeError, match="boom"):
+            await runner.advance("r1", {}, {second: accept("b")})
+        box["boom"] = False
+        done = await runner.advance("r1", {}, {first: accept("X"), again: accept("X"), second: accept("X")})
+        assert structured(done)["answers"] == ["new a", "b"]
+        assert log.counts()["acted"] == 1
+
+    anyio.run(main)
+
+
+def test_a_changed_question_in_one_parallel_node_does_not_repeat_the_other(log):
+    class Fan(TypedDict, total=False):
+        trail: Annotated[list[str], operator.add]
+
+    async def main():
+        box = Box(left="Left 1?", right="Right?")
+
+        def node(side: str) -> Callable[..., Any]:
+            def run(state: Fan) -> Fan:
+                answer = ask_user(form(box[side]))
+                log.add(side)
+                return {"trail": [f"{side}:{answer.content['name']}"]}
+
+            return run
+
+        builder = StateGraph(Fan)
+        for side in ("left", "right"):
+            builder.add_node(side, node(side))
+            builder.add_edge(START, side)
+            builder.add_edge(side, END)
+        runner = GraphRunner(builder, InMemorySaver(), name="g")
+        out = await runner.advance("r1", {}, {})
+        by_message = {r["params"]["message"]: key for key, r in out.requests.items()}
+        box["left"] = "Left 2?"
+        out = await runner.advance(
+            "r1", {}, {by_message["Left 1?"]: accept("old"), by_message["Right?"]: accept("r")}
+        )
+        assert message_of(out) == "Left 2?" and len(out.requests) == 1
+        assert log.counts() == Counter(right=1)
+        done = await runner.advance("r1", {}, {sole(out): accept("new")})
+        assert sorted(structured(done)["trail"]) == ["left:new", "right:r"]
+        assert log.counts() == Counter(left=1, right=1)
+
+    anyio.run(main)
+
+
+def test_a_stored_answer_that_does_not_say_which_question_it_answers_is_not_used(log):
+    """Runs saved by an earlier version hold the plain answer."""
+
+    async def main():
+        box = Box(a="A", b="B")
+        runner = GraphRunner(build_pair(box, log), InMemorySaver(), name="g")
+        first = sole(await runner.advance("r1", {}, {}))
+        config = runner._config(runner._thread_id("r1"))
+        await runner._graph.ainvoke(Command(resume={first: accept("a")}), config, durability="sync")
+        out = await runner.advance("r1", {}, {})
+        assert message_of(out) == "A", "asked again, so the plain answer was not used"
+        assert log.counts()["acted"] == 0
+
+    anyio.run(main)
+
+
+def test_a_changed_question_is_asked_again_however_many_answers_follow_it(log):
+    async def main():
+        box, count = Box(first="Q0 v1"), 60
+
+        def many(state: Trail) -> Trail:
+            answers = [ask_user(form(box["first"] if i == 0 else f"Q{i}")) for i in range(count)]
+            log.add("acted")
+            return {"answers": [a.content["name"] for a in answers]}
+
+        runner = GraphRunner(linear(("many", many), state=Trail), InMemorySaver(), name="g")
+        out = await runner.advance("r1", {}, {})
+        for i in range(count - 1):
+            out = await runner.advance("r1", {}, {sole(out): accept(f"old {i}")})
+        assert message_of(out) == f"Q{count - 1}"
+
+        box["first"] = "Q0 v2"
+        out = await runner.advance("r1", {}, {sole(out): accept("old last")})
+        for i in range(count):
+            assert message_of(out) == ("Q0 v2" if i == 0 else f"Q{i}")
+            assert log.counts()["acted"] == 0
+            out = await runner.advance("r1", {}, {sole(out): accept(f"new {i}")})
+        assert structured(out)["answers"] == [f"new {i}" for i in range(count)]
+        assert log.counts()["acted"] == 1
+
+    anyio.run(main)
+
+
+def test_a_question_waiting_since_an_earlier_version_can_still_be_answered(tmp_path, log):
+    """Earlier versions saved only the marker and the request with a question."""
+
+    async def main():
+        request, db = form("Go?"), tmp_path / "c.db"
+
+        def earlier(state: Free) -> Free:
+            interrupt({graph_module._MARKER: graph_module._PAYLOAD_VERSION, "request": request.to_wire()})
+            return {}
+
+        async with runner_on(db, linear(("act", earlier))) as runner:
+            key = sole(await runner.advance("r1", {}, {}))
+        async with runner_on(db, build_act(Box(question=request), log)) as runner:
+            done = await runner.advance("r1", {}, {key: accept("yes")})
+            assert structured(done)["who"] == "accept" and log.counts()["acted"] == 1
+
+    anyio.run(main)
+
+
+def test_a_question_that_changes_every_time_stops_instead_of_asking_forever(log):
+    async def main():
+        runs = iter(range(1000))
+
+        def act(state: Free) -> Free:
+            ask_user(form(f"secret question {next(runs)}"))
+            log.add("acted")
+            return {}
+
+        runner = GraphRunner(linear(("act", act)), InMemorySaver(), name="g")
+        out = await runner.advance("r1", {}, {})
+        with pytest.raises(RuntimeError) as caught:
+            for _ in range(200):
+                out = await runner.advance("r1", {}, {sole(out): accept("yes")})
+        assert "changed" in str(caught.value) and "secret" not in str(caught.value)
+        assert log.counts()["acted"] == 0
+
+    anyio.run(main)
+
+
 # --- The crash window after an answer was stored -------------------------------------------------
 
 
@@ -456,7 +725,9 @@ def test_langgraph_still_lists_an_answered_question_as_pending_after_the_node_fa
         snapshot = await runner._graph.aget_state(config)
         assert [i.id for t in snapshot.tasks for i in t.interrupts] == [first]  # looks unanswered
         stored = (await saver.aget_tuple(config)).pending_writes
-        assert [(c, v) for _, c, v in stored if c == "__resume__"] == [("__resume__", [accept("A")])]
+        [request] = [i.value["request"] for t in snapshot.tasks for i in t.interrupts]
+        saved = {"question": digest(request), "answer": accept("A"), "asked": 1}
+        assert [(c, v) for _, c, v in stored if c == "__resume__"] == [("__resume__", [saved])]
 
     anyio.run(main)
 

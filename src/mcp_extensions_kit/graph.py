@@ -37,12 +37,16 @@ from .contracts import (
     NeedsInput,
     Outcome,
     canonical_json,
+    digest,
 )
 from .elicitation import FormRequest, UrlRequest, parse_answer, parse_request
 
 # Marks an interrupt as one of this kit's questions. Anything else cannot become an MCP question.
 _MARKER = "mcp_extensions_kit/elicit"
 _PAYLOAD_VERSION = 1
+# How many times one `ask_user` call may ask because its question changed. A question that changes
+# on every run would otherwise be asked forever.
+_MAX_TIMES_ASKED = 10
 # LangGraph's name for the writes that hold a task's answers, and its id for graph-level writes.
 _RESUME = "__resume__"
 _NULL_TASK_ID = "00000000-0000-0000-0000-000000000000"
@@ -61,11 +65,27 @@ def ask_user(request: FormRequest | UrlRequest) -> ElicitAnswer:
     The node runs again from its start after every answer, so like LangGraph's `interrupt()`
     this must be called in the same order each time the node runs, and the code before it must
     be safe to repeat.
+
+    An answer is used only for the exact question the user saw. If the question is different
+    when the node runs again, it is asked again, and so are any later questions in the node whose
+    answers came before the new one. A question that keeps changing raises RuntimeError, so build
+    questions from saved state: do not put the time, a random value or a new model reply in them.
     """
     wire = request.to_wire()
-    answer = interrupt({_MARKER: _PAYLOAD_VERSION, "request": wire})
-    # The caller validated the answer already. Checking again keeps a bad value out of the node.
-    return parse_answer(wire, answer)
+    question = digest(wire)
+    asked = 1
+    while asked <= _MAX_TIMES_ASKED:
+        stored = interrupt({_MARKER: _PAYLOAD_VERSION, "request": wire, "asked": asked})
+        if isinstance(stored, dict) and stored.get("question") == question:
+            # The caller validated the answer already. Checking again keeps a bad value out.
+            return parse_answer(wire, stored.get("answer"))
+        # Anything else, including an answer saved without its question, is skipped. The next
+        # interrupt() returns the next stored answer, or pauses to ask if there is none. Answers to
+        # later questions are skipped too. They were asked once, so however many there are, they
+        # do not bring this question closer to the limit. Only asking it again does.
+        before = stored.get("asked") if isinstance(stored, dict) else None
+        asked = max(asked, (before if type(before) is int else 1) + 1)
+    raise RuntimeError("The question changed too many times")
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +95,7 @@ class _Question:
     # True when the task already stored an answer for this question. The snapshot still lists it
     # as pending only because of the fixed INTERRUPT slot.
     answered: bool
+    asked: int = 1  # how many times `ask_user` had asked when it paused here
 
 
 @dataclass(slots=True)
@@ -199,8 +220,16 @@ class GraphRunner:
             return "continue" if len(live) < len(view.questions) else None
         if not live:
             return "continue"
-        # Validate every answer first. Only pending ids go into the mapping.
-        return {q.id: parse_answer(q.request, answers[q.id]).to_json() for q in live}
+        # Validate every answer first. Only pending ids go into the mapping. `q.request` is what the
+        # user was shown, so its digest ties the answer to that question.
+        return {
+            q.id: {
+                "question": digest(q.request),
+                "answer": parse_answer(q.request, answers[q.id]).to_json(),
+                "asked": q.asked,
+            }
+            for q in live
+        }
 
     def _outcome(self, view: _View) -> Outcome:
         if view.finished:
@@ -235,7 +264,9 @@ class GraphRunner:
                 slot = next((i for i in range(count + 1) if _interrupt_id(ns, i) == item.id), None)
                 if slot is None:
                     raise UnsupportedInterrupt("Questions asked inside a subgraph are not supported")
-                questions.append(_Question(item.id, request, answered=slot < count))
+                # Earlier versions did not save how many times a question had been asked.
+                asked = item.value.get("asked", 1)
+                questions.append(_Question(item.id, request, answered=slot < count, asked=asked))
         return _View(exists=True, questions=questions)
 
     def _output(self, snapshot: StateSnapshot) -> Any:
@@ -305,8 +336,9 @@ def _kit_request(payload: Any) -> JSON:
     """The request wire form from an `ask_user` payload. Raises UnsupportedInterrupt otherwise."""
     if (
         isinstance(payload, dict)
-        and set(payload) == {_MARKER, "request"}
+        and set(payload) - {"asked"} == {_MARKER, "request"}
         and payload[_MARKER] == _PAYLOAD_VERSION
+        and type(payload.get("asked", 1)) is int
     ):
         try:
             parse_request(payload["request"])

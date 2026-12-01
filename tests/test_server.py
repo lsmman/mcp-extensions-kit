@@ -1628,6 +1628,69 @@ def test_inline_graph_question_resumes_without_rerunning_finished_nodes(tmp_path
     anyio.run(main)
 
 
+def build_pay(tmp_path: Path, amount: dict[str, int], paid: list[int], *, task: bool) -> ExtensionServer:
+    def pay(state):
+        now = amount["now"]
+        if ask_user(FormRequest(f"Pay {now}?", CONFIRM)).accepted:
+            paid.append(now)
+        return {"done": str(now)}
+
+    builder = StateGraph(GState)
+    builder.add_node("pay", pay)
+    builder.add_edge(START, "pay")
+    builder.add_edge("pay", END)
+    server, _ = build(tmp_path)
+    server.graph_tool("pay", builder, description="Pays", input_schema=schema(), task=task)
+    return server
+
+
+def test_inline_graph_asks_again_when_the_question_changed(tmp_path):
+    async def main():
+        amount, paid = {"now": 10}, []
+        async with serving(build_pay(tmp_path, amount, paid, task=False)) as rpc:
+            r1 = await rpc.ok("pay")
+            old = {question_key(r1): accept(ok=True)}
+            amount["now"] = 500
+            r2 = await rpc.ok("pay", state=r1["requestState"], answers=old)
+            key = question_key(r2)
+            assert r2["inputRequests"][key]["params"]["message"] == "Pay 500?"
+            assert paid == []
+            replay = await rpc.tool("pay", state=r1["requestState"], answers=old)
+            assert replay.status_code == 400 and error(replay)["code"] == -32602 and paid == []
+            done = await rpc.ok("pay", state=r2["requestState"], answers={key: accept(ok=True)})
+            assert done["structuredContent"]["done"] == "500" and paid == [500]
+
+    anyio.run(main)
+
+
+def test_task_asks_again_when_the_question_changed_even_after_a_restart(tmp_path):
+    async def main():
+        amount, paid = {"now": 10}, []
+        async with serving(build_pay(tmp_path, amount, paid, task=True)) as rpc:
+            task_id = (await rpc.ok("pay"))["taskId"]
+            first = question_key_of_task(await poll(rpc, task_id, "input_required"))
+        amount["now"] = 500
+        async with serving(build_pay(tmp_path, amount, paid, task=True)) as rpc:
+            await rpc.task("tasks/update", task_id, inputResponses={first: accept(ok=True)})
+            with anyio.fail_after(15):
+                while True:
+                    got = await poll(rpc, task_id, "input_required")
+                    if first not in got["inputRequests"]:
+                        break
+                    await anyio.sleep(0.05)
+            second = question_key_of_task(got)
+            assert got["inputRequests"][second]["params"]["message"] == "Pay 500?" and paid == []
+            await rpc.task("tasks/update", task_id, inputResponses={second: accept(ok=True)})
+            done = await poll(rpc, task_id, "completed")
+            assert done["result"]["structuredContent"]["done"] == "500" and paid == [500]
+
+    anyio.run(main)
+
+
+def question_key_of_task(result: dict[str, Any]) -> str:
+    return next(iter(result["inputRequests"]))
+
+
 def test_inline_graph_invalid_answer_can_be_corrected_and_missing_answers_ask_again(tmp_path):
     async def main():
         server, fx = build(tmp_path)

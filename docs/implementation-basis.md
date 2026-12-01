@@ -146,7 +146,7 @@ flowchart TB
 | 질문한 뒤 같은 호출 다시 받기 | [스펙: MRTR](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr) | SDK의 `input_required`와 `inputResponses` 사용 |
 | 폼 형식 제한, 비밀값 입력 금지 | [스펙: Elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation) | `FormRequest`를 만들 때 확인. 비밀값은 이름으로 추정하므로 모두 찾지는 못함 |
 | 지원하는 질문 방식 확인 | 스펙 | `require_modes()`에서 확인하고, 지원하지 않으면 `-32021` |
-| 바뀐 질문에 이전 답 사용 금지 | 설계 | 질문의 해시를 상태에 저장하고 비교 |
+| 바뀐 질문에 이전 답 사용 금지 | 설계 | 질문의 해시를 답과 함께 저장하고 비교. 일반 도구는 `requestState`, 그래프는 LangGraph의 재개 값에 저장 |
 | 먼저 보낸 승인 무시 | 설계 | `requestState`가 없으면 답변을 사용하지 않음 |
 | 그래프를 멈춘 곳부터 실행 | LangGraph, 사전 시험 | `interrupt()`, `Command(resume=...)`, 체크포인트 사용 |
 | 첫 번째 답을 다음 질문에 재사용하지 않음 | 리드가 재현 | LangGraph만 사용하면 노드 실패 후 첫 번째 답이 두 번째 질문에도 들어감. 저장된 답의 수를 비교해 막음 |
