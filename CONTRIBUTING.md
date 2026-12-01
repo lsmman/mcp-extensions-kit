@@ -8,7 +8,7 @@
 - **Other statuses aren't ready for PRs:** `needs-triage` (not reviewed yet), `needs-decision` (a maintainer must decide), `needs-design` (agree on a design first), `blocked` (another issue comes first), `later` (after the current roadmap) and `tracking` (ongoing tracking or a guide).
 - **To merge:** a PR needs approval from a maintainer other than its author, and CI must pass. [GOVERNANCE.md](GOVERNANCE.md) covers the owner's exception and AI reviews. If behavior changes, add a test that fails without your change and passes with it.
 - **Security rules:** never put tokens, signed URLs, `requestState`, file contents or exception messages in responses or logs. Finish all checks and approvals before causing side effects, and never mix users' data.
-- **AI use:** say how you used AI, make sure you understand the change, and report only checks you actually ran. A person must review AI-written issues, PRs and comments before they're posted, except for work the owner has delegated.
+- **AI use:** you can use AI, and you don't need to disclose it. Make sure you understand the change, and report only checks you actually ran. A person must review AI-written issues, PRs and comments before they're posted, except for work the owner has delegated.
 - **Language:** issues, PRs, code and code comments can be in English. The docs are in Korean; if you can't write Korean, describe the change in English in your PR and a maintainer will update the docs.
 - **License:** this project uses the [Apache License 2.0](LICENSE). Unless you say otherwise, contributions you intentionally submit are under the same license (section 5). Only submit work you have the right to contribute. If it includes code from elsewhere, give its source and license in the PR.
 - **Vulnerabilities:** [report them privately](SECURITY.md), never in a public issue.
@@ -114,12 +114,11 @@ uv run ruff check .
 
 ## AI 사용
 
-이 프로젝트의 v0.1도 AI와 함께 만들었으며, AI를 사용해도 됩니다. 대신 다음을 지켜 주세요.
+이 프로젝트의 v0.1도 AI와 함께 만들었습니다. AI를 사용해도 되고, **사용했다고 밝히지 않아도 됩니다.** 대신 다음을 지켜 주세요.
 
-- PR에 AI를 어떻게 사용했는지 **한 줄로 적습니다.**
 - 변경 내용을 **직접 이해하고 설명할 수 있어야 합니다.** 리뷰 질문에도 직접 답합니다.
 - **실제로 실행한 결과만** 적습니다.
-- 사람이 확인하지 않은 이슈, PR, 댓글을 AI가 자동으로 올리게 하지 마세요. 이런 글은 닫을 수 있습니다. **소유자가 AI에게 맡긴 일은 예외이며**, AI가 썼다고 밝힙니다.
+- 사람이 확인하지 않은 이슈, PR, 댓글을 AI가 자동으로 올리게 하지 마세요. 이런 글은 닫을 수 있습니다. **소유자가 AI에게 맡긴 일은 예외입니다.**
 
 ## 기여의 라이선스
 
