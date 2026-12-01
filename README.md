@@ -195,7 +195,7 @@ flowchart TB
         skills["skills.py<br/>Skills"]
         elicit["elicitation.py<br/>질문과 답변 검증"]
         tasks["tasks.py<br/>Task 실행과 복구"]
-        graph["graph.py<br/>LangGraph 실행과 재개"]
+        graph_runner["graph.py<br/>LangGraph 실행과 재개"]
         files["files.py<br/>2단계 업로드"]
         state["state.py<br/>암호화한 상태"]
         store["store.py<br/>SQLite: Task, 사용 기록"]
@@ -204,8 +204,8 @@ flowchart TB
 
     client -->|"POST /mcp"| sdk --> server
     client -->|"PUT/GET /files/..."| storage
-    server --> skills & elicit & tasks & graph & files
-    tasks --> graph & store
+    server --> skills & elicit & tasks & graph_runner & files
+    tasks --> graph_runner & store
     files --> state & store & storage
     server --> state
 ```
