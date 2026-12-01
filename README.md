@@ -253,7 +253,7 @@ uv run ruff check .
 
 - [기여 안내](CONTRIBUTING.md): 이슈 고르기, 개발 환경, PR과 리뷰, AI 사용 규칙
 - [운영 방식](GOVERNANCE.md) · [유지관리자 안내](docs/maintainer-guide.md) · [보안 신고](SECURITY.md)
-- [버그나 불편한 점 알리기](https://github.com/lsmman/mcp-extensions-kit/issues/new/choose) · [프로젝트를 오래 유지하는 방법](docs/sustainability.md)
+- [버그나 불편한 점 알리기](https://github.com/lsmman/mcp-extensions-kit/issues/new/choose) · [설계 원칙](docs/principles.md) · [프로젝트를 오래 유지하는 방법](docs/sustainability.md)
 - [질문과 아이디어](https://github.com/lsmman/mcp-extensions-kit/discussions)
 
 > 라이선스를 정하기 전([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1))에는 외부 기여 코드를 병합하지 않습니다. 이슈, 설계 의견, 리뷰는 지금도 환영합니다.

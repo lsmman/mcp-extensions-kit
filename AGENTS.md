@@ -4,11 +4,12 @@
 
 ## 먼저 읽을 파일
 
-1. [`docs/design.md`](docs/design.md): 목표, 완료 조건, 모듈 인터페이스, 제외한 기능
-2. [`src/mcp_extensions_kit/contracts.py`](src/mcp_extensions_kit/contracts.py): 공용 타입과 프로토콜
-3. [`docs/architecture.md`](docs/architecture.md), [`docs/flows.md`](docs/flows.md), [`docs/implementation-basis.md`](docs/implementation-basis.md): 구조, 기능별 흐름, 구현 근거
-4. [`HISTORY.md`](HISTORY.md): 결정한 내용과 이유, 진행 상황
-5. [`docs/reference-implementations.md`](docs/reference-implementations.md): 참고 구현과 라이선스. 코드를 복사하지 마세요.
+1. [`docs/principles.md`](docs/principles.md): 설계할 때 우선할 것
+2. [`docs/design.md`](docs/design.md): 목표, 완료 조건, 모듈 인터페이스, 제외한 기능
+3. [`src/mcp_extensions_kit/contracts.py`](src/mcp_extensions_kit/contracts.py): 공용 타입과 프로토콜
+4. [`docs/architecture.md`](docs/architecture.md), [`docs/flows.md`](docs/flows.md), [`docs/implementation-basis.md`](docs/implementation-basis.md): 구조, 기능별 흐름, 구현 근거
+5. [`HISTORY.md`](HISTORY.md): 결정한 내용과 이유, 진행 상황
+6. [`docs/reference-implementations.md`](docs/reference-implementations.md): 참고 구현과 라이선스. 코드를 복사하지 마세요.
 
 ## 명령어
 
