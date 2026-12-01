@@ -251,11 +251,7 @@ uv run ruff check .
 
 ## 참여하기
 
-> **라이선스를 정하기 전([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1))에는 외부 기여 코드를 병합하지 않으니, 코드 작업을 시작하지 마세요.** 이슈, 설계 의견, 리뷰는 지금도 환영합니다.
->
-> **English:** There's no license yet, so we can't merge outside code. Please don't start coding until [#1](https://github.com/lsmman/mcp-extensions-kit/issues/1) is settled. Issues, design feedback and reviews are welcome now. See the [English summary](CONTRIBUTING.md#english-summary).
-
-라이선스를 정한 뒤 처음 참여한다면 [`good first issue`](https://github.com/lsmman/mcp-extensions-kit/labels/good%20first%20issue)를 살펴보세요. **[`status:ready`](https://github.com/lsmman/mcp-extensions-kit/labels/status%3Aready) 이슈는 허락을 기다리지 않고 시작할 수 있습니다.**
+처음이라면 [`good first issue`](https://github.com/lsmman/mcp-extensions-kit/labels/good%20first%20issue)를 살펴보세요. **[`status:ready`](https://github.com/lsmman/mcp-extensions-kit/labels/status%3Aready) 이슈는 허락을 기다리지 않고 시작할 수 있습니다.** English issues and PRs are welcome. See the [English summary](CONTRIBUTING.md#english-summary).
 
 - [기여 안내](CONTRIBUTING.md): 이슈 고르기, 개발 환경, PR과 리뷰, AI 사용 규칙
 - [운영 방식](GOVERNANCE.md) · [유지관리자 안내](docs/maintainer-guide.md) · [보안 신고](SECURITY.md)
@@ -268,3 +264,7 @@ uv run ruff check .
 - [참고 구현 모음](docs/reference-implementations.md)
 - [코드·테스트·안전 규칙](AGENTS.md)
 - [v0.1 개발 기록](HISTORY.md)
+
+## 라이선스
+
+[Apache License 2.0](LICENSE)에 따라 사용하고, 수정하고, 배포할 수 있습니다. 기여한 코드에도 [같은 조건](CONTRIBUTING.md#기여의-라이선스)이 적용됩니다.

@@ -113,7 +113,6 @@ flowchart LR
 
 ## 지금 먼저 할 일
 
-1. **기본 준비:** 라이선스([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1))
-2. **첫 배포를 막는 문제:** Python 3.13 설치([#67](https://github.com/lsmman/mcp-extensions-kit/issues/67)), LangGraph 비공개 동작([#69](https://github.com/lsmman/mcp-extensions-kit/issues/69)), DB 형식 버전([#70](https://github.com/lsmman/mcp-extensions-kit/issues/70)), 버전 정책([#4](https://github.com/lsmman/mcp-extensions-kit/issues/4))
-3. **실제 사용 확인:** 의존성 정기 테스트([#68](https://github.com/lsmman/mcp-extensions-kit/issues/68)), 실제 클라이언트 검증([#9](https://github.com/lsmman/mcp-extensions-kit/issues/9))
-4. **개발자의 불편 줄이기:** 도구 오류 원인 찾기([#71](https://github.com/lsmman/mcp-extensions-kit/issues/71)), 테스트 도구([#51](https://github.com/lsmman/mcp-extensions-kit/issues/51))
+1. **첫 배포를 막는 문제:** Python 3.13 설치([#67](https://github.com/lsmman/mcp-extensions-kit/issues/67)), LangGraph 비공개 동작([#69](https://github.com/lsmman/mcp-extensions-kit/issues/69)), DB 형식 버전([#70](https://github.com/lsmman/mcp-extensions-kit/issues/70)), 버전 정책([#4](https://github.com/lsmman/mcp-extensions-kit/issues/4))
+2. **실제 사용 확인:** 의존성 정기 테스트([#68](https://github.com/lsmman/mcp-extensions-kit/issues/68)), 실제 클라이언트 검증([#9](https://github.com/lsmman/mcp-extensions-kit/issues/9))
+3. **개발자의 불편 줄이기:** 도구 오류 원인 찾기([#71](https://github.com/lsmman/mcp-extensions-kit/issues/71)), 테스트 도구([#51](https://github.com/lsmman/mcp-extensions-kit/issues/51))

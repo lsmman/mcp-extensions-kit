@@ -2,17 +2,15 @@
 
 참여해 주셔서 감사합니다. 코드뿐 아니라 **재현 가능한 버그 신고, 실제 사용 사례, 설계 의견, 리뷰**도 중요한 기여입니다.
 
-> **라이선스를 아직 정하지 않았습니다([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1)).** 정하기 전에는 **외부 기여 코드를 병합하지 않으니, 코드 작업을 시작하지 마세요.** 이슈, 재현 방법, 설계 의견, 리뷰는 지금도 환영합니다.
-
 ### English summary
 
-- **No license yet ([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1)).** We can't merge code from outside contributors until it's settled, so **please don't start coding yet**, even on `status:ready` or `good first issue` issues. Bug reports, reproductions, design feedback and reviews are welcome now.
-- **Once #1 is settled:** pick an unassigned [`status:ready`](https://github.com/lsmman/mcp-extensions-kit/labels/status%3Aready) issue, check for linked PRs, comment with a short plan, and start. Work on one issue at a time and write `Closes #123` in your PR.
+- **To start:** pick an unassigned [`status:ready`](https://github.com/lsmman/mcp-extensions-kit/labels/status%3Aready) issue, check for linked PRs, comment with a short plan, and start. Work on one issue at a time and write `Closes #123` in your PR.
 - **Other statuses aren't ready for PRs:** `needs-triage` (not reviewed yet), `needs-decision` (a maintainer must decide), `needs-design` (agree on a design first), `blocked` (another issue comes first), `later` (after the current roadmap) and `tracking` (ongoing tracking or a guide).
 - **To merge:** a PR needs approval from a maintainer other than its author, and CI must pass. [GOVERNANCE.md](GOVERNANCE.md) covers the owner's exception and AI reviews. If behavior changes, add a test that fails without your change and passes with it.
 - **Security rules:** never put tokens, signed URLs, `requestState`, file contents or exception messages in responses or logs. Finish all checks and approvals before causing side effects, and never mix users' data.
 - **AI use:** say how you used AI, make sure you understand the change, and report only checks you actually ran. A person must review AI-written issues, PRs and comments before they're posted, except for work the owner has delegated.
 - **Language:** issues, PRs, code and code comments can be in English. The docs are in Korean; if you can't write Korean, describe the change in English in your PR and a maintainer will update the docs.
+- **License:** this project uses the [Apache License 2.0](LICENSE). Unless you say otherwise, contributions you intentionally submit are under the same license (section 5). Only submit work you have the right to contribute. If it includes code from elsewhere, give its source and license in the PR.
 - **Vulnerabilities:** [report them privately](SECURITY.md), never in a public issue.
 
 ## 어떻게 참여할까요?
@@ -23,7 +21,7 @@
 | 쓰기 불편하거나 헷갈려요 | [불편한 점 알리기](https://github.com/lsmman/mcp-extensions-kit/issues/new?template=friction.yml). 해결 방법은 몰라도 됩니다 |
 | 필요한 기능이 있어요 | [기능 제안](https://github.com/lsmman/mcp-extensions-kit/issues/new?template=feature.yml) |
 | 사용 방법이 궁금해요 | [Discussions](https://github.com/lsmman/mcp-extensions-kit/discussions) |
-| 코드나 문서를 고치고 싶어요 | 아래의 [이슈 고르기](#이슈-고르기). **외부 기여자는 라이선스를 정한 뒤부터 가능합니다** |
+| 코드나 문서를 고치고 싶어요 | 아래의 [이슈 고르기](#이슈-고르기) |
 | 취약점을 찾았어요 | [비공개로 신고](SECURITY.md) |
 
 **코드를 쓰지 않아도 도울 수 있습니다.** 다른 사람의 버그를 재현하거나, 실제 MCP 클라이언트로 시험하거나, 문서대로 따라 하다 막힌 곳을 알려 주세요. 시험한 환경과 결과를 함께 적어 주시면 큰 도움이 됩니다.
@@ -44,7 +42,7 @@
 
 | 라벨 | 의미 | PR을 올려도 되나요? |
 |---|---|---|
-| `status:ready` | 범위와 완료 조건이 정해짐 | **예.** 외부 기여자는 라이선스를 정한 뒤부터 가능합니다 |
+| `status:ready` | 범위와 완료 조건이 정해짐 | **예** |
 | `status:needs-triage` | 유지관리자가 아직 확인하지 않음 | 아니요. 재현 정보와 의견은 환영합니다 |
 | `status:needs-decision` | 유지관리자의 결정이 필요함 | 아니요. 선택지와 근거를 댓글로 남겨 주세요 |
 | `status:needs-design` | 구현하기 전에 설계를 합의해야 함 | 아니요. 설계안을 댓글로 남겨 주세요 |
@@ -58,15 +56,13 @@
 
 ## 작업 시작하기
 
-**외부 기여자는 라이선스([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1))를 정한 뒤부터 코드 작업을 시작할 수 있습니다.** 그 전에는 이슈에 재현 방법이나 의견을 남겨 주세요.
-
 1. 이슈의 댓글, 담당자, 연결된 PR을 확인합니다.
 2. `status:ready`이고 담당자가 없으면 **"시작합니다"와 간단한 계획**을 댓글로 남기고 시작합니다. 허락을 기다리지 않아도 됩니다. 유지관리자가 확인하면 담당자로 지정합니다.
 3. 여러 명이 댓글을 남겼다면 먼저 남긴 사람이 맡습니다. 함께 작업하고 싶으면 댓글에서 나눌 범위를 정해 주세요.
 4. **한 번에 이슈 하나만** 맡아 주세요.
 5. 14일 동안 소식이 없으면 유지관리자가 진행 상황을 묻습니다. 그 뒤 7일 동안 답이 없으면 다른 사람이 맡을 수 있습니다. 중간에 그만둬도 괜찮으니 댓글만 남겨 주세요.
 
-이슈가 없는 변경은 먼저 이슈를 만들어 주세요. 오타나 깨진 링크처럼 이슈가 필요 없는 수정은 바로 PR을 올려도 됩니다(외부 기여자는 라이선스를 정한 뒤). 아직 정리되지 않은 질문이나 아이디어는 [Discussions](https://github.com/lsmman/mcp-extensions-kit/discussions)에 남겨 주세요.
+이슈가 없는 변경은 먼저 이슈를 만들어 주세요. 오타나 깨진 링크처럼 이슈가 필요 없는 수정은 바로 PR을 올려도 됩니다. 아직 정리되지 않은 질문이나 아이디어는 [Discussions](https://github.com/lsmman/mcp-extensions-kit/discussions)에 남겨 주세요.
 
 ## 개발 환경
 
@@ -124,6 +120,13 @@ uv run ruff check .
 - 변경 내용을 **직접 이해하고 설명할 수 있어야 합니다.** 리뷰 질문에도 직접 답합니다.
 - **실제로 실행한 결과만** 적습니다.
 - 사람이 확인하지 않은 이슈, PR, 댓글을 AI가 자동으로 올리게 하지 마세요. 이런 글은 닫을 수 있습니다. **소유자가 AI에게 맡긴 일은 예외이며**, AI가 썼다고 밝힙니다.
+
+## 기여의 라이선스
+
+이 프로젝트는 [Apache License 2.0](LICENSE)을 사용합니다. 따로 밝히지 않으면 기여한 내용에도 **같은 라이선스가 적용됩니다**(제5조).
+
+- 직접 만들었거나 **기여할 권리가 있는 내용만** 제출해 주세요. 회사 업무나 계약과 관련이 있다면 먼저 허락을 확인합니다.
+- 다른 곳의 코드를 사용했다면 PR에 **출처와 라이선스**를 적습니다. AI로 만든 코드도 마찬가지입니다.
 
 ## 보안 문제
 

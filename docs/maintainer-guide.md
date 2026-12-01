@@ -46,7 +46,7 @@
 | `dependencies` | 의존성 업데이트 |
 | `ignore for release` | 릴리스 노트에 넣지 않는 변경 |
 
-**라이선스를 정할 때까지([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1)) 외부 기여 코드는 병합하지 않습니다.**
+다른 곳에서 가져온 코드가 있다면 **출처를 확인하고, 그 라이선스가 Apache-2.0으로 배포하는 데 문제가 없는지** 확인합니다. 확실하지 않으면 병합하지 않습니다.
 
 ## 매주 확인할 것
 
@@ -54,7 +54,7 @@
 - [ ] [리뷰를 기다리는 PR](https://github.com/lsmman/mcp-extensions-kit/pulls?q=is%3Apr%20is%3Aopen%20draft%3Afalse%20review%3Anone)에 답합니다.
 - [ ] 오랫동안 진행되지 않은 이슈의 담당자에게 확인합니다.
 - [ ] 선행 작업이 끝난 `status:blocked` 이슈의 상태를 바꿉니다.
-- [ ] 라이선스를 정한 뒤에는 담당자가 없는 `good first issue`가 3개 이상인지 확인합니다. 부족하면 **실제로 필요한 작은 작업**을 찾아 추가합니다.
+- [ ] 담당자가 없는 `good first issue`가 3개 이상인지 확인합니다. 부족하면 **실제로 필요한 작은 작업**을 찾아 추가합니다.
 - [ ] 비공개 보안 신고와 Dependabot 알림을 확인합니다.
 
 ## 의존성 업데이트

@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Build one MCP 2026-07-28 server with Skills, Tasks, Elicitation and File Uploads, backed by LangGraph."
 readme = "README.md"
 requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = [
     "anyio>=4.9",
     "cryptography>=46",
