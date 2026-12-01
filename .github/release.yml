@@ -7,7 +7,7 @@ changelog:
     - title: Security
       labels: ["security"]
     - title: Features and improvements
-      labels: ["enhancement"]
+      labels: ["enhancement", "usability"]
     - title: Bug fixes
       labels: ["bug"]
     - title: Documentation

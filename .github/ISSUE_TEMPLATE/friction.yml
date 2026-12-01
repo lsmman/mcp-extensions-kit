@@ -1,0 +1,33 @@
+name: 불편한 점 / Something was hard to use
+description: 오류가 아니어도 괜찮습니다. 헷갈렸거나 오래 막힌 점을 알려 주세요.
+labels: ["usability", "status:needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **해결 방법을 몰라도 괜찮습니다.** 토큰, 키, 사용자 데이터는 지우고 올려 주세요. English is welcome.
+  - type: textarea
+    id: goal
+    attributes:
+      label: 무엇을 하려고 했나요? / What were you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: 어디서 헷갈렸거나 막혔나요? / Where did you get stuck?
+      description: 읽은 문서, 본 오류, 시도한 방법을 알려 주세요.
+    validations:
+      required: true
+  - type: dropdown
+    id: impact
+    attributes:
+      label: 지금은 어떤가요? / How did it end?
+      options: [아직 해결하지 못함 / Still stuck, 다른 방법으로 해결함 / Found a workaround, 해결했지만 오래 걸림 / Solved but took a while, 조금 불편함 / Minor annoyance]
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 환경 / Environment
+      description: 관련이 있다면 버전이나 커밋, Python, OS, MCP 클라이언트를 적어 주세요.

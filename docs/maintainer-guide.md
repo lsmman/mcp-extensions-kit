@@ -1,6 +1,6 @@
 # 유지관리자 안내
 
-기여자는 [기여 안내](../CONTRIBUTING.md)를, 결정 방법은 [운영 방식](../GOVERNANCE.md)을 참고하세요.
+버그와 불편을 해결하는 순서, 배포 전 확인 목록, 매달 할 일은 [오래 쓰는 라이브러리로 유지하기](sustainability.md)에 있습니다. 기여자는 [기여 안내](../CONTRIBUTING.md)를, 결정 방법은 [운영 방식](../GOVERNANCE.md)을 참고하세요.
 
 ## 새 이슈 분류하기
 
@@ -39,6 +39,7 @@
 | `breaking change` | 사용자가 코드를 고쳐야 하는 변경 |
 | `security` | 보안 수정 |
 | `enhancement` | 새 기능 또는 개선 |
+| `usability` | 사용하기 쉽게 고친 변경 |
 | `bug` | 버그 수정 |
 | `documentation` | 문서 |
 | `dependencies` | 의존성 업데이트 |
