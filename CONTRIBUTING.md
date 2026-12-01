@@ -2,9 +2,18 @@
 
 참여해 주셔서 감사합니다. 코드뿐 아니라 **재현 가능한 버그 신고, 실제 사용 사례, 설계 의견, 리뷰**도 중요한 기여입니다.
 
-> **English:** Issues and pull requests in English are welcome. Pick an issue labeled [`status:ready`](https://github.com/lsmman/mcp-extensions-kit/labels/status%3Aready), comment that you are starting, and link it in your PR (`Closes #123`). Please don't open PRs for `needs-decision`, `needs-design`, `blocked` or `later` issues. Report vulnerabilities privately (see [SECURITY.md](SECURITY.md)).
+> **라이선스를 아직 정하지 않았습니다([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1)).** 정하기 전에는 **외부 기여 코드를 병합하지 않으니, 코드 작업을 시작하지 마세요.** 이슈, 재현 방법, 설계 의견, 리뷰는 지금도 환영합니다.
 
-> **라이선스를 아직 정하지 않았습니다([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1)).** 정하기 전에는 **외부 기여 코드를 병합하지 않습니다.** 이슈, 재현 방법, 설계 의견, 리뷰는 지금도 환영합니다.
+### English summary
+
+- **No license yet ([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1)).** We can't merge code from outside contributors until it's settled, so **please don't start coding yet**, even on `status:ready` or `good first issue` issues. Bug reports, reproductions, design feedback and reviews are welcome now.
+- **Once #1 is settled:** pick an unassigned [`status:ready`](https://github.com/lsmman/mcp-extensions-kit/labels/status%3Aready) issue, check for linked PRs, comment with a short plan, and start. Work on one issue at a time and write `Closes #123` in your PR.
+- **Other statuses aren't ready for PRs:** `needs-triage` (not reviewed yet), `needs-decision` (a maintainer must decide), `needs-design` (agree on a design first), `blocked` (another issue comes first), `later` (after the current roadmap) and `tracking` (ongoing tracking or a guide).
+- **To merge:** a PR needs approval from a maintainer other than its author, and CI must pass. [GOVERNANCE.md](GOVERNANCE.md) covers the owner's exception and AI reviews. If behavior changes, add a test that fails without your change and passes with it.
+- **Security rules:** never put tokens, signed URLs, `requestState`, file contents or exception messages in responses or logs. Finish all checks and approvals before causing side effects, and never mix users' data.
+- **AI use:** say how you used AI, make sure you understand the change, and report only checks you actually ran. A person must review AI-written issues, PRs and comments before they're posted, except for work the owner has delegated.
+- **Language:** issues, PRs, code and code comments can be in English. The docs are in Korean; if you can't write Korean, describe the change in English in your PR and a maintainer will update the docs.
+- **Vulnerabilities:** [report them privately](SECURITY.md), never in a public issue.
 
 ## 어떻게 참여할까요?
 
@@ -49,13 +58,15 @@
 
 ## 작업 시작하기
 
+**외부 기여자는 라이선스([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1))를 정한 뒤부터 코드 작업을 시작할 수 있습니다.** 그 전에는 이슈에 재현 방법이나 의견을 남겨 주세요.
+
 1. 이슈의 댓글, 담당자, 연결된 PR을 확인합니다.
 2. `status:ready`이고 담당자가 없으면 **"시작합니다"와 간단한 계획**을 댓글로 남기고 시작합니다. 허락을 기다리지 않아도 됩니다. 유지관리자가 확인하면 담당자로 지정합니다.
 3. 여러 명이 댓글을 남겼다면 먼저 남긴 사람이 맡습니다. 함께 작업하고 싶으면 댓글에서 나눌 범위를 정해 주세요.
 4. **한 번에 이슈 하나만** 맡아 주세요.
 5. 14일 동안 소식이 없으면 유지관리자가 진행 상황을 묻습니다. 그 뒤 7일 동안 답이 없으면 다른 사람이 맡을 수 있습니다. 중간에 그만둬도 괜찮으니 댓글만 남겨 주세요.
 
-이슈가 없는 변경은 먼저 이슈를 만들어 주세요. 오타나 깨진 링크처럼 설명이 필요 없는 수정은 바로 PR을 올려도 됩니다. 아직 정리되지 않은 질문이나 아이디어는 [Discussions](https://github.com/lsmman/mcp-extensions-kit/discussions)에 남겨 주세요.
+이슈가 없는 변경은 먼저 이슈를 만들어 주세요. 오타나 깨진 링크처럼 이슈가 필요 없는 수정은 바로 PR을 올려도 됩니다(외부 기여자는 라이선스를 정한 뒤). 아직 정리되지 않은 질문이나 아이디어는 [Discussions](https://github.com/lsmman/mcp-extensions-kit/discussions)에 남겨 주세요.
 
 ## 개발 환경
 
@@ -97,7 +108,7 @@ uv run ruff check .
 
 ### 리뷰와 병합
 
-작성자가 아닌 유지관리자 1명의 승인과 CI 통과가 필요합니다. 리뷰에서는 [AGENTS.md의 안전 규칙](AGENTS.md#반드시-지킬-안전-규칙)을 가장 먼저 확인합니다.
+작성자가 아닌 유지관리자 1명의 승인과 CI 통과가 필요합니다. 소유자의 예외와 AI 리뷰는 [병합 규칙](GOVERNANCE.md#병합-규칙)에 있습니다. 리뷰에서는 [AGENTS.md의 안전 규칙](AGENTS.md#반드시-지킬-안전-규칙)을 가장 먼저 확인합니다.
 
 유지관리자는 **7일 안에 첫 답변을 하려고 노력합니다.** 보장된 기한은 아니므로, 7일이 지나도 답이 없으면 댓글로 알려 주세요.
 
@@ -112,7 +123,7 @@ uv run ruff check .
 - PR에 AI를 어떻게 사용했는지 **한 줄로 적습니다.**
 - 변경 내용을 **직접 이해하고 설명할 수 있어야 합니다.** 리뷰 질문에도 직접 답합니다.
 - **실제로 실행한 결과만** 적습니다.
-- 사람이 확인하지 않은 이슈, PR, 댓글을 AI가 자동으로 올리게 하지 마세요. 이런 글은 닫을 수 있습니다.
+- 사람이 확인하지 않은 이슈, PR, 댓글을 AI가 자동으로 올리게 하지 마세요. 이런 글은 닫을 수 있습니다. **소유자가 AI에게 맡긴 일은 예외이며**, AI가 썼다고 밝힙니다.
 
 ## 보안 문제
 

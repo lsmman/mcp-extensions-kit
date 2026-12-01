@@ -1,5 +1,7 @@
 # mcp-extensions-kit
 
+[![CI](https://github.com/lsmman/mcp-extensions-kit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lsmman/mcp-extensions-kit/actions/workflows/ci.yml?query=branch%3Amain)
+
 MCP 스펙 `2026-07-28`의 확장 기능 네 가지를 갖춘 **MCP 서버를 만드는 Python 라이브러리이자 틀**입니다. 이 라이브러리로 서버를 만들면 네 기능을 함께 제공할 수 있고, 질문·재요청, 파일 확인, 서버 재시작 같은 공통 처리를 라이브러리가 맡습니다. 개발자는 도구의 업무 로직만 작성하면 됩니다. 사용자 질문과 장시간 작업은 [LangGraph](https://github.com/langchain-ai/langgraph)로 실행합니다.
 
 이 라이브러리로 만든 서버는 다음 기능을 쓸 수 있습니다.
@@ -249,14 +251,16 @@ uv run ruff check .
 
 ## 참여하기
 
-처음이라면 [`good first issue`](https://github.com/lsmman/mcp-extensions-kit/labels/good%20first%20issue)를 살펴보세요. **[`status:ready`](https://github.com/lsmman/mcp-extensions-kit/labels/status%3Aready) 이슈는 허락을 기다리지 않고 시작할 수 있습니다.** English issues and PRs are welcome.
+> **라이선스를 정하기 전([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1))에는 외부 기여 코드를 병합하지 않으니, 코드 작업을 시작하지 마세요.** 이슈, 설계 의견, 리뷰는 지금도 환영합니다.
+>
+> **English:** There's no license yet, so we can't merge outside code. Please don't start coding until [#1](https://github.com/lsmman/mcp-extensions-kit/issues/1) is settled. Issues, design feedback and reviews are welcome now. See the [English summary](CONTRIBUTING.md#english-summary).
+
+라이선스를 정한 뒤 처음 참여한다면 [`good first issue`](https://github.com/lsmman/mcp-extensions-kit/labels/good%20first%20issue)를 살펴보세요. **[`status:ready`](https://github.com/lsmman/mcp-extensions-kit/labels/status%3Aready) 이슈는 허락을 기다리지 않고 시작할 수 있습니다.**
 
 - [기여 안내](CONTRIBUTING.md): 이슈 고르기, 개발 환경, PR과 리뷰, AI 사용 규칙
 - [운영 방식](GOVERNANCE.md) · [유지관리자 안내](docs/maintainer-guide.md) · [보안 신고](SECURITY.md)
 - [버그나 불편한 점 알리기](https://github.com/lsmman/mcp-extensions-kit/issues/new/choose) · [설계 원칙](docs/principles.md) · [프로젝트를 오래 유지하는 방법](docs/sustainability.md)
 - [질문과 아이디어](https://github.com/lsmman/mcp-extensions-kit/discussions)
-
-> 라이선스를 정하기 전([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1))에는 외부 기여 코드를 병합하지 않습니다. 이슈, 설계 의견, 리뷰는 지금도 환영합니다.
 
 ## 참고
 

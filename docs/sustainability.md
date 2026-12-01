@@ -18,14 +18,14 @@
 | **MCP SDK와 스펙 변경** | `mcp==2.3.0`으로 고정. SDK에 없는 Tasks, Skills, Files 처리를 직접 구현함 | 변화 추적 [#26](https://github.com/lsmman/mcp-extensions-kit/issues/26), 공식 검사 [#10](https://github.com/lsmman/mcp-extensions-kit/issues/10), 다음 스펙 [#29](https://github.com/lsmman/mcp-extensions-kit/issues/29) |
 | **클라이언트마다 다른 동작** | 직접 만든 클라이언트로만 확인함 | 실제 클라이언트 검증 [#9](https://github.com/lsmman/mcp-extensions-kit/issues/9) |
 | **공개 API 변경** | 버전 정책과 호환성 검사가 없음 | 버전 정책 [#4](https://github.com/lsmman/mcp-extensions-kit/issues/4), 자동 검사 [#33](https://github.com/lsmman/mcp-extensions-kit/issues/33) |
-| **코드가 한 파일에 몰림** | `server.py`가 1,243줄이며 여러 기능이 함께 들어 있음 | 파일 나누기 [#61](https://github.com/lsmman/mcp-extensions-kit/issues/61) |
+| **코드가 한 파일에 몰림** | `server.py`가 가장 크고 여러 기능이 함께 들어 있음 | 파일 나누기 [#61](https://github.com/lsmman/mcp-extensions-kit/issues/61) |
 | **관리할 사람이 부족함** | 저장소 관리자가 한 명뿐임. 그 계정을 쓸 수 없으면 저장소 설정과 배포 권한을 관리하기 어려움 | 두 번째 관리자와 권한 인계 방법 정하기 [#32](https://github.com/lsmman/mcp-extensions-kit/issues/32) |
 
 ## 문제를 빨리 알아채기
 
 | 언제 | 확인할 것 | 현재 |
 |---|---|---|
-| PR마다 | `uv.lock`에 고정한 버전으로 테스트와 ruff | [#59](https://github.com/lsmman/mcp-extensions-kit/pull/59)에서 검토 중 |
+| PR마다 | `uv.lock`에 고정한 버전으로 테스트와 ruff | Linux·macOS와 Python 3.11~3.13에서 자동으로 실행 |
 | 매주 | `uv.lock` 없이 최저·최신 버전으로 설치하고 테스트 | [#68](https://github.com/lsmman/mcp-extensions-kit/issues/68) |
 | SDK·LangGraph 업데이트 | CI와 [버전 업데이트 확인 목록](implementation-basis.md#8-버전을-올릴-때-다시-확인할-것) | 확인 목록 있음. 사람이 직접 확인해야 함 |
 | 새 MCP 스펙 초안 | 바뀐 부분과 영향을 받는 코드 | [#26](https://github.com/lsmman/mcp-extensions-kit/issues/26)에서 추적 |
@@ -113,7 +113,7 @@ flowchart LR
 
 ## 지금 먼저 할 일
 
-1. **기본 준비:** 라이선스([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1))와 CI([#2](https://github.com/lsmman/mcp-extensions-kit/issues/2))
+1. **기본 준비:** 라이선스([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1))
 2. **첫 배포를 막는 문제:** Python 3.13 설치([#67](https://github.com/lsmman/mcp-extensions-kit/issues/67)), LangGraph 비공개 동작([#69](https://github.com/lsmman/mcp-extensions-kit/issues/69)), DB 형식 버전([#70](https://github.com/lsmman/mcp-extensions-kit/issues/70)), 버전 정책([#4](https://github.com/lsmman/mcp-extensions-kit/issues/4))
 3. **실제 사용 확인:** 의존성 정기 테스트([#68](https://github.com/lsmman/mcp-extensions-kit/issues/68)), 실제 클라이언트 검증([#9](https://github.com/lsmman/mcp-extensions-kit/issues/9))
 4. **개발자의 불편 줄이기:** 도구 오류 원인 찾기([#71](https://github.com/lsmman/mcp-extensions-kit/issues/71)), 테스트 도구([#51](https://github.com/lsmman/mcp-extensions-kit/issues/51))

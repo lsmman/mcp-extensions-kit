@@ -9,6 +9,7 @@ updates:
     groups:
       # mcp and langgraph stay separate: each needs the manual checks in docs/maintainer-guide.md.
       other-python:
+        patterns: ["*"]
         exclude-patterns: ["mcp", "mcp-types", "langgraph*"]
   - package-ecosystem: github-actions
     directory: /
