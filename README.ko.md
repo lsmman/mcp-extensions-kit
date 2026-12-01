@@ -1,31 +1,37 @@
+<p align="center">
+  <a href="https://claude.com/ko/resources/articles/skills-over-mcp-tasks-and-more"><img src="https://assets.claude.com/c801d50355ebd35519eb1d82598a4c903298e966.png" alt="Skills over MCP: 서버가 스킬(전문 지식), 도구(실행할 작업), 리소스(참고 자료)를 제공합니다. 스킬은 필요할 때만 불러오고 서버와 함께 업데이트됩니다." width="760"></a>
+  <br><sub>이미지: Anthropic, <a href="https://claude.com/ko/resources/articles/skills-over-mcp-tasks-and-more">MCP servers can now ship skills, run tasks, and more with Claude</a></sub>
+</p>
+
 # mcp-extensions-kit
 
 [![CI](https://github.com/lsmman/mcp-extensions-kit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lsmman/mcp-extensions-kit/actions/workflows/ci.yml?query=branch%3Amain)
 
 [English](README.md) | **한국어**
 
-MCP 스펙 `2026-07-28`의 확장 기능 네 가지를 갖춘 **MCP 서버를 만드는 Python 라이브러리이자 틀**입니다. 이 라이브러리로 서버를 만들면 네 기능을 함께 제공할 수 있고, 질문·재요청, 파일 확인, 서버 재시작 같은 공통 처리를 라이브러리가 맡습니다. 개발자는 도구의 업무 로직만 작성하면 됩니다. 사용자 질문과 장시간 작업은 [LangGraph](https://github.com/langchain-ai/langgraph)로 실행합니다.
+Skills, Tasks, Elicitation, File Uploads를 지원하는 MCP 서버를 만들 때 쓰는 Python 라이브러리이자 틀입니다. 도구 함수만 작성하면 재요청 처리, 승인 재사용 방지, 업로드 확인, 재시작 후 복구는 라이브러리가 맡습니다. 그래프 도구의 질문과 오래 걸리는 작업은 [LangGraph](https://github.com/langchain-ai/langgraph)로 실행합니다. MCP 스펙 `2026-07-28`을 기준으로 만들었습니다.
 
-이 라이브러리로 만든 서버는 다음 기능을 쓸 수 있습니다.
-
-| 기능 | 하는 일 |
+| 기능 | 서버에서 할 수 있는 일 |
 |---|---|
-| **Skills over MCP** | 폴더의 `SKILL.md`와 참고 파일을 제공합니다. 클라이언트는 파일마다 크기와 SHA-256으로 내용을 검증할 수 있습니다. |
-| **Elicitation** | 결제나 삭제처럼 위험한 작업 전에 사용자에게 묻고, 승인된 작업은 **한 번만** 실행합니다. |
-| **Tasks** | LangGraph 작업을 백그라운드에서 실행합니다. 작업 중 질문에 답할 수 있고, 서버가 갑자기 종료돼도 이어서 실행합니다. |
-| **File Uploads** | 파일을 모델이 읽는 대화 내용에 넣지 않고 별도 주소로 주고받습니다. 업로드한 파일을 확인한 뒤에만 도구를 실행합니다. |
+| **Skills over MCP** | 폴더에 있는 `SKILL.md`와 참고 파일을 제공합니다. 클라이언트는 크기와 SHA-256으로 각 파일을 확인할 수 있습니다. |
+| **Elicitation** | 결제하거나 삭제하기 전에 사용자에게 묻고, 승인 하나를 한 번만 사용합니다. |
+| **Tasks** | LangGraph 작업을 백그라운드에서 실행하고, 중간에 질문하고, 서버가 갑자기 꺼져도 이어서 실행합니다. |
+| **File Uploads** | 모델의 대화에 파일을 넣지 않고 별도 주소로 주고받습니다. 크기와 해시를 확인한 뒤에만 도구를 실행합니다. |
 
-> **상태:** v0.1이며, 서버 한 대에서 사용하는 것을 전제로 합니다. 지원 범위와 알려진 한계는 아래와 [설계 문서](docs/design.md)에 정리했습니다.
+현재 버전은 v0.1입니다. 서버 한 대에서만 쓸 수 있고 아직 PyPI에 없습니다. Claude 같은 실제 MCP 클라이언트로도 시험하지 않았습니다. 사용하기 전에 [한계](#한계)를 확인하세요.
 
 ## 왜 만들었나
 
-2026년 11월 [Anthropic 발표](https://claude.com/ko/resources/articles/skills-over-mcp-tasks-and-more) 이후 MCP 서버도 스킬 제공, 장시간 작업, 중간 승인, 파일 전송을 다룰 수 있게 됐습니다. 하지만 이 기능들을 실제 서버에 넣으려 하니 공백이 있었습니다.
+2026년 11월 Anthropic은 MCP 서버가 Claude에 스킬을 제공하고, 오래 걸리는 작업을 맡고, 중간에 질문하고, 파일을 주고받는 방법을 [소개했습니다](#프로젝트-소개). 네 기능을 Python 서버 하나에 넣고 싶었지만, 공식 SDK(`mcp` 2.3.0)에는 Tasks, Skills, Files의 서버 구현이 없었습니다. 네 기능을 함께 제공하는 Python 라이브러리도 찾지 못했습니다([조사 결과](docs/reference-implementations.md)).
 
-- **공식 Python SDK(`mcp` 2.3.0)에는** 새 MCP의 기본 구조와 질문·재요청(MRTR)은 있지만 Tasks, Skills, Files의 서버 구현은 없습니다.
-- **기존 구현은 기능별로 흩어져 있었습니다.** 네 기능을 한 서버에 함께 제공하고 서로 맞물리게 처리하는 Python 라이브러리는 찾지 못했습니다([조사 결과](docs/reference-implementations.md)).
-- **어려운 문제는 프로토콜보다 실패 처리에 있었습니다.** 같은 승인을 두 번 쓰는 문제, 파일이 도착하기 전에 도구를 실행하는 문제, 재시작 뒤 작업이 사라지거나 두 번 실행되는 문제, 다른 사용자의 작업에 접근하는 문제를 직접 막아야 했습니다.
+가장 어려운 부분은 실패했을 때의 처리였습니다.
 
-그래서 이런 공통 처리를 서버마다 다시 구현하지 않도록 **틀로 만들었습니다.** 개발자는 도구의 업무 로직만 작성하고, 위 문제는 라이브러리가 처리합니다. 로드맵은 [Issues](https://github.com/lsmman/mcp-extensions-kit/issues)와 [마일스톤](https://github.com/lsmman/mcp-extensions-kit/milestones)에 있습니다.
+- 클라이언트가 승인된 요청을 다시 보내 같은 프로젝트가 두 번 삭제됩니다.
+- 파일이 도착하기 전에 도구가 실행됩니다.
+- 서버를 다시 시작하면 작업이 사라지거나, 이미 끝난 단계가 또 실행됩니다.
+- 다른 사용자의 작업을 볼 수 있습니다.
+
+서버를 만들 때마다 이 문제를 다시 풀지 않도록 해결 방법을 틀에 담았습니다. 앞으로 할 일은 [이슈](https://github.com/lsmman/mcp-extensions-kit/issues)와 [마일스톤](https://github.com/lsmman/mcp-extensions-kit/milestones)에서 볼 수 있습니다.
 
 ## 빠른 시작
 
@@ -40,7 +46,7 @@ uv run python examples/demo_server.py   # 터미널 1
 uv run python examples/demo_client.py   # 터미널 2
 ```
 
-데모는 이 라이브러리로 만든 예제 서버입니다. 데모 클라이언트가 MCP 요청을 직접 보내 네 기능을 차례로 실행합니다.
+데모 서버에는 네 기능이 모두 있습니다. 데모 클라이언트는 MCP 요청을 직접 보내고 결과를 출력합니다.
 
 ```text
 == discover: ['io.modelcontextprotocol/files', 'io.modelcontextprotocol/skills', 'io.modelcontextprotocol/tasks']
@@ -79,7 +85,7 @@ server = ExtensionServer(
 )
 ```
 
-`keys`는 `requestState`와 파일 주소를 암호화하는 키입니다. **키가 바뀌면 이전에 발급한 상태와 주소를 사용할 수 없습니다.** 키를 교체할 때는 새 키를 맨 앞에 넣고, 이전 키도 함께 남겨 두세요.
+`keys`는 `requestState`와 파일 주소를 암호화하는 키입니다. 키를 목록에서 빼면 그 키로 만든 상태와 주소를 쓸 수 없습니다. 키를 교체할 때는 새 키를 맨 앞에 넣고 이전 키를 뒤에 남겨 두세요.
 
 ### 2. 사용자에게 확인받는 도구 (Elicitation)
 
@@ -103,11 +109,16 @@ async def delete_project(call: ToolCall) -> ToolOutput:
     return ToolOutput(f"Deleted {name}.")
 ```
 
-`call.ask()`에 저장된 답이 없으면 실행을 멈추고 클라이언트에 질문을 보냅니다. 답이 오면 **도구 함수를 처음부터 다시 실행**하고, 이번에는 `call.ask()`가 저장된 답을 반환합니다. 다시 실행할 때 질문 내용이 바뀌었으면 이전 답을 쓰지 않고 다시 묻습니다.
+저장된 답이 없으면 `call.ask()`가 도구를 멈추고 클라이언트에 질문을 보냅니다. 사용자가 답하면 **함수를 처음부터 다시 실행하고**, 이때 `call.ask()`가 그 답을 반환합니다. 그사이에 질문이 바뀌었다면 사용자에게 다시 묻습니다.
 
-`await call.once()`는 같은 승인을 한 번만 쓰게 합니다. 같은 요청이 다시 오면 `-32602`로 거부하므로 **삭제가 두 번 실행되지 않습니다.** 비밀번호, API 키, 결제 정보처럼 폼으로 받으면 안 되는 값은 `UrlRequest`로 외부 페이지에 보냅니다.
+`await call.once()`를 호출하면 승인을 사용한 것으로 처리합니다. 같은 요청이 다시 오면 서버가 `-32602`로 거부하므로 프로젝트가 두 번 삭제되지 않습니다. 비밀번호, API 키, 결제 정보는 폼으로 받지 마세요. `UrlRequest`를 사용해 웹페이지에서 입력받으세요.
 
 ### 3. 오래 걸리는 LangGraph 작업 (Tasks)
+
+<p align="center">
+  <a href="https://claude.com/ko/resources/articles/skills-over-mcp-tasks-and-more"><img src="https://assets.claude.com/e53adba43ded0a4377bdd900155891633b3edbc7.png" alt="Tasks: Claude가 오래 걸리는 작업을 MCP 서버에 맡기고 다른 일을 계속하다가, 준비된 결과를 받습니다." width="640"></a>
+  <br><sub>이미지: Anthropic, 같은 글</sub>
+</p>
 
 ```python
 from typing import TypedDict
@@ -147,9 +158,9 @@ server.graph_tool(
 )
 ```
 
-- **Tasks를 지원하는 클라이언트:** `taskId`를 바로 받고 `tasks/get`으로 진행 상황을 확인합니다. 질문은 `tasks/update`로 답합니다.
-- **지원하지 않는 클라이언트:** 같은 그래프를 요청 안에서 실행합니다. 질문이 나오면 답을 받은 뒤 **멈춘 곳부터** 이어서 실행합니다.
-- **서버가 종료된 경우:** 서버를 다시 시작하면 작업을 이어서 실행합니다. 완료된 노드는 다시 실행하지 않지만, **실행 중이던 노드는 다시 실행될 수 있습니다.** 외부에 영향을 주는 노드는 여러 번 실행돼도 결과가 같게 만드세요.
+Tasks를 지원하는 클라이언트는 `taskId`를 바로 받습니다. 진행 상황은 `tasks/get`으로 확인하고, 질문에는 `tasks/update`로 답합니다. 다른 클라이언트에서는 요청 안에서 그래프를 실행합니다. 답을 받을 때마다 멈춘 곳부터 이어집니다.
+
+서버가 꺼지면 다시 시작한 뒤 작업을 이어서 실행합니다. 끝난 노드는 다시 실행하지 않지만 **실행 중이던 노드는 다시 실행될 수 있습니다.** 이메일을 보내거나, 카드로 결제하거나, 다른 시스템을 바꾸는 노드는 두 번 실행돼도 안전하게 만드세요.
 
 ### 4. 파일 받고 돌려주기 (File Uploads)
 
@@ -170,7 +181,9 @@ async def summarize_csv(call: ToolCall) -> ToolOutput:
     return ToolOutput(f"{rows} rows.", files=[summary])
 ```
 
-첫 호출에서는 도구를 실행하지 않고 업로드 주소를 반환합니다. 클라이언트가 파일을 올린 뒤 같은 요청을 다시 보내면, 라이브러리는 **저장된 파일의 크기와 SHA-256을 확인한 다음 도구를 한 번만 실행합니다.** 반환한 파일은 다운로드 주소로 제공합니다. `accept`는 파일 종류만 확인하므로, **파일 내용이 올바른지는 도구에서 직접 확인하세요.**
+첫 호출은 도구를 실행하지 않고 업로드 주소를 반환합니다. 클라이언트는 파일을 올린 뒤 같은 요청을 다시 보냅니다. 라이브러리는 저장된 파일의 크기와 SHA-256을 확인하고 도구를 한 번 실행합니다. 도구가 반환한 파일은 별도 주소에서 받습니다.
+
+`accept`는 클라이언트가 알려 준 파일 종류만 확인합니다. 파일 내용은 도구에서 확인해야 합니다.
 
 ### 5. 실행
 
@@ -181,9 +194,9 @@ app = server.asgi_app()
 uvicorn.run(app, host="127.0.0.1", port=8000, access_log=False)
 ```
 
-**`access_log=False`가 필요합니다.** 파일 주소에 접근 권한이 들어 있어, 접근 로그가 켜져 있으면 주소가 로그에 남습니다.
+`access_log=False`를 유지하세요. 파일 주소를 아는 사람은 만료될 때까지 그 주소를 쓸 수 있는데, 접근 로그를 켜면 주소가 로그에 남습니다.
 
-인증 없이 실행하면 모든 요청을 같은 사용자(`anonymous`)로 처리하므로 로컬 주소에서만 실행할 수 있습니다. 외부에 공개하려면 `asgi_app(auth=..., token_verifier=...)`로 OAuth를 설정하세요. 이때 **토큰에 사용자 ID(`subject`)가 있어야** 사용자별로 Task와 상태가 분리됩니다.
+인증 없이 실행하면 모든 요청을 같은 사용자(`anonymous`)로 처리하므로 로컬 주소에서만 실행할 수 있습니다. 외부에 공개하려면 `asgi_app(auth=..., token_verifier=...)`로 OAuth를 설정하세요. **모든 토큰에 사용자 ID(`subject`)가 있어야 합니다.** 없으면 같은 OAuth 클라이언트를 쓰는 사람들이 Task와 상태를 함께 쓰게 될 수 있습니다.
 
 ## 전체 구조
 
@@ -224,19 +237,18 @@ flowchart TB
 | `store.py` | SQLite 트랜잭션으로 상태 변경과 한 번만 쓰는 값 관리 |
 | `storage.py` | 파일을 덮어쓰지 않고 저장, 서명한 전송 주소, 오래된 파일 정리 |
 
-모듈 간 공용 타입은 [`contracts.py`](src/mcp_extensions_kit/contracts.py)에 있습니다. 자세한 내용은 다음 문서를 참고하세요.
+공용 타입은 [`contracts.py`](src/mcp_extensions_kit/contracts.py)에 있습니다. 자세한 내용은 다음 문서에서 볼 수 있습니다.
 
 - [아키텍처](docs/architecture.md): 구조, 데이터 저장 위치, 신뢰 경계
 - [기능별 흐름](docs/flows.md): 기능별 요청 순서와 장애 복구 다이어그램
 - [구현 근거](docs/implementation-basis.md): 근거가 되는 스펙과 SDK 코드
 - [설계와 완료 조건](docs/design.md): 모듈 인터페이스와 제외한 기능
 
-## 검증
+## 테스트
 
-- **테스트:** 1,461개를 통과했고 `ruff` 검사도 통과했습니다. 거부, 동시 실행, 서버 재시작, 프로세스 강제 종료(`SIGKILL`) 상황도 테스트합니다.
-- **실제 서버:** uvicorn에서 데모 클라이언트로 네 기능을 확인했습니다.
-- **독립 검토:** 구현에 참여하지 않은 에이전트가 보안과 스펙 준수를 검토했습니다. 심각하거나 높은 등급의 문제는 없었고, 발견한 중간 등급 문제와 스펙 위반은 수정했습니다. 경과는 [HISTORY.md](HISTORY.md)에 기록했습니다.
-- **확인하지 못한 것:** Claude 같은 실제 MCP 클라이언트와의 연결입니다. Claude에서 파일 전송을 쓰려면 Claude Directory 등록과 파일 호스트 승인도 필요합니다.
+CI에서 테스트 1,461개와 `ruff`를 실행합니다. Linux와 macOS에서 Python 3.11, 3.12, 3.13을 사용합니다. 요청 거부, 동시 요청, 서버 재시작, `SIGKILL`로 종료된 프로세스도 테스트합니다. 데모는 실제 uvicorn 서버에서도 실행해 봤습니다.
+
+v0.1을 내기 전에는 코드를 작성하지 않은 에이전트가 보안과 스펙 준수를 검토했습니다. 심각하거나 높은 등급의 문제는 없었습니다. 중간 등급 문제 2건과 스펙 위반을 포함한 낮은 등급 문제 3건을 고쳤고, 나머지는 알려진 한계로 문서에 남겼습니다. 자세한 내용은 [개발 기록](HISTORY.md)에 있습니다.
 
 ```bash
 uv run pytest
@@ -245,28 +257,29 @@ uv run ruff check .
 
 ## 한계
 
-- **서버 한 대 전용:** SQLite, 로컬 파일, LangGraph SQLite 체크포인터를 사용합니다.
-- **파일 전송은 실험 단계:** File Uploads는 MCP의 실험용 초안이라 규격이 바뀔 수 있습니다.
-- **추가 기능 제한:** inline 파일, 파일 배열, Task 상태 알림, `dynamic` 스킬은 지원하지 않습니다.
-- **사용량과 재시도 제한 없음:** 사용자별 사용량 제한이 없습니다. 서버를 계속 종료시키는 작업도 만료될 때까지 다시 실행될 수 있습니다.
-- **의존성을 업데이트할 때 주의:** `mcp`는 2.3.0으로 고정했고, LangGraph는 1.2.24 이상 2 미만을 사용할 수 있습니다. LangGraph의 내부 동작에 맞춘 처리가 있어, LangGraph를 업데이트할 때마다 관련 테스트를 다시 실행해야 합니다.
+- **서버 한 대에서만 쓸 수 있습니다.** 데이터는 SQLite와 로컬 파일에 저장하며, LangGraph의 SQLite 체크포인터는 아직 바꿀 수 없습니다.
+- **실제 클라이언트로 시험하지 않았습니다.** Claude에서 파일을 주고받으려면 서버를 Claude Directory에 등록하고 파일 호스트도 승인받아야 합니다.
+- **File Uploads는 바뀔 수 있습니다.** 이 MCP 확장은 아직 실험 단계의 초안입니다.
+- **사용량과 재시도 횟수에 제한이 없습니다.** 사용자는 Task와 업로드를 계속 만들 수 있습니다. 서버를 계속 종료시키는 작업도 만료될 때까지 다시 실행될 수 있습니다.
+- **아직 지원하지 않는 기능:** inline 파일, 파일 배열, Task 상태 알림, `dynamic` 스킬
+- **의존성은 주의해서 업데이트하세요.** `mcp`는 2.3.0으로 고정했고, LangGraph는 1.2.24 이상 2 미만을 사용할 수 있습니다. LangGraph의 내부 동작에 의존하는 코드가 있으므로 업데이트할 때마다 관련 테스트를 다시 실행하세요.
 
 ## 참여하기
 
-처음이라면 [`good first issue`](https://github.com/lsmman/mcp-extensions-kit/labels/good%20first%20issue)를 살펴보세요. **[`status:ready`](https://github.com/lsmman/mcp-extensions-kit/labels/status%3Aready) 이슈에 담당자가 없으면 허락을 기다리지 않고 시작할 수 있습니다.** 먼저 연결된 PR이 있는지 확인하고, 간단한 계획을 댓글로 남겨 주세요. 이슈와 PR은 한국어나 영어로 작성할 수 있습니다.
+처음이라면 [`good first issue`](https://github.com/lsmman/mcp-extensions-kit/labels/good%20first%20issue)부터 살펴보세요. [`status:ready`](https://github.com/lsmman/mcp-extensions-kit/labels/status%3Aready) 이슈에 담당자나 연결된 PR이 없으면, 간단한 계획을 댓글로 남기고 시작하세요. 답을 기다리지 않아도 됩니다. 이슈와 PR은 한국어나 영어로 쓸 수 있습니다.
 
-- [기여 안내](CONTRIBUTING.md): 이슈 고르기, 개발 환경, PR과 리뷰, AI 사용 규칙
-- [운영 방식](GOVERNANCE.md) · [유지관리자 안내](docs/maintainer-guide.md) · [보안 신고](SECURITY.md)
-- [버그나 불편한 점 알리기](https://github.com/lsmman/mcp-extensions-kit/issues/new/choose) · [설계 원칙](docs/principles.md) · [프로젝트를 오래 유지하는 방법](docs/sustainability.md)
-- [질문과 아이디어](https://github.com/lsmman/mcp-extensions-kit/discussions)
+- [기여 안내](CONTRIBUTING.md)
+- [버그나 쓰기 불편한 점 알리기](https://github.com/lsmman/mcp-extensions-kit/issues/new/choose)
+- [질문하거나 아이디어 나누기](https://github.com/lsmman/mcp-extensions-kit/discussions)
+- [취약점을 비공개로 신고하기](https://github.com/lsmman/mcp-extensions-kit/security/advisories/new)
 
-## 참고
-
-- [구현 검토 노트](docs/mcp-extensions-implementation-note.md): 이 프로젝트의 출발점이 된 노트입니다. 이후 조사에서 고칠 점이 발견됐으니 아키텍처와 설계 문서를 우선 참고하세요.
-- [참고 구현 모음](docs/reference-implementations.md)
-- [코드·테스트·안전 규칙](AGENTS.md)
-- [v0.1 개발 기록](HISTORY.md)
+다른 문서: [보안 정책](SECURITY.md), [운영 방식](GOVERNANCE.md), [유지관리자 안내](docs/maintainer-guide.md), [설계 원칙](docs/principles.md), [유지 계획](docs/sustainability.md), [코드와 안전 규칙](AGENTS.md), [비슷한 프로젝트](docs/reference-implementations.md), [처음 조사한 내용](docs/mcp-extensions-implementation-note.md). 처음 조사한 내용에는 나중에 발견한 오류가 있으니 아키텍처와 설계 문서를 먼저 읽어 주세요.
 
 ## 라이선스
 
-[Apache License 2.0](LICENSE)에 따라 사용하고, 수정하고, 배포할 수 있습니다. 기여한 코드에도 [같은 조건](CONTRIBUTING.md#기여의-라이선스)이 적용됩니다.
+[Apache License 2.0](LICENSE)을 사용합니다. 따로 밝히지 않으면 기여한 내용에도 [같은 라이선스](CONTRIBUTING.md#기여의-라이선스)가 적용됩니다. Anthropic의 이미지 두 장은 Anthropic 사이트에서 불러옵니다. 이미지의 권리는 Anthropic에 있으며 이 라이선스가 적용되지 않습니다.
+
+## 프로젝트 소개
+
+> [!NOTE]
+> 이 프로젝트는 Anthropic의 글 [MCP servers can now ship skills, run tasks, and more with Claude](https://claude.com/ko/resources/articles/skills-over-mcp-tasks-and-more)에 나온 아이디어를 구현했습니다. Anthropic의 공식 제품이 아닌 독립 프로젝트입니다.

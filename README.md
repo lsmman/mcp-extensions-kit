@@ -1,31 +1,37 @@
+<p align="center">
+  <a href="https://claude.com/resources/articles/skills-over-mcp-tasks-and-more"><img src="https://assets.claude.com/c801d50355ebd35519eb1d82598a4c903298e966.png" alt="Skills over MCP: a server provides skills (domain knowledge), tools (actions) and resources (context). Skills load only when needed and update with the server." width="760"></a>
+  <br><sub>Image: Anthropic, <a href="https://claude.com/resources/articles/skills-over-mcp-tasks-and-more">MCP servers can now ship skills, run tasks, and more with Claude</a></sub>
+</p>
+
 # mcp-extensions-kit
 
 [![CI](https://github.com/lsmman/mcp-extensions-kit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lsmman/mcp-extensions-kit/actions/workflows/ci.yml?query=branch%3Amain)
 
 **English** | [한국어](README.ko.md)
 
-A **Python library and framework for building MCP servers** that support four features of the MCP `2026-07-28` specification and its extensions. A server built with it can offer all four together. The library handles the shared work, such as questions and retried requests, file checks and server restarts, so you only write your tools' business logic. Questions in graph tools and long-running tasks run on [LangGraph](https://github.com/langchain-ai/langgraph).
+A Python library and framework for building MCP servers with Skills, Tasks, Elicitation and File Uploads. You write the tool functions. The library handles retried requests, single-use approvals, upload checks and recovery after a restart. Questions in graph tools and long-running tasks run on [LangGraph](https://github.com/langchain-ai/langgraph). It targets the MCP `2026-07-28` specification.
 
-Servers built with this library can use:
-
-| Feature | What it does |
+| Feature | What your server can do |
 |---|---|
-| **Skills over MCP** | Serves `SKILL.md` and its supporting files from a folder. Clients can check each file's size and SHA-256 hash. |
-| **Elicitation** | Asks the user before a risky action, such as a payment or deletion. An approved action runs **only once**. |
-| **Tasks** | Runs LangGraph work in the background. Users can answer questions along the way, and the work resumes even after the server crashes. |
-| **File Uploads** | Transfers files through separate URLs instead of putting them in the model's conversation. A tool runs only after its uploaded files have been checked. |
+| **Skills over MCP** | Serve `SKILL.md` and its supporting files from a folder. Clients can check each file against its size and SHA-256 hash. |
+| **Elicitation** | Ask before a payment or deletion, and use each approval only once. |
+| **Tasks** | Run LangGraph work in the background, ask questions along the way, and resume after a crash. |
+| **File Uploads** | Transfer files through separate URLs, outside the model's conversation. The tool runs only after its files pass size and hash checks. |
 
-> **Status:** this is v0.1, designed to run on a single server. See [Limitations](#limitations) below and the [design document](docs/design.md) (Korean) for what is supported and the known limitations.
+This is v0.1. It runs on a single server, isn't on PyPI yet, and hasn't been tested with Claude or other real MCP clients. Read the [limitations](#limitations) before you use it.
 
 ## Why we built it
 
-After [Anthropic's announcement](https://claude.com/resources/articles/skills-over-mcp-tasks-and-more) in November 2026, MCP servers could offer skills, long-running tasks, approvals partway through a task and file transfers. But adding these features to a real server revealed some gaps.
+In November 2026, Anthropic [described](#about-this-project) how MCP servers can give Claude skills, take on long-running work, ask questions along the way and exchange files. We wanted all four features in one Python server. The official SDK (`mcp` 2.3.0) had no server implementation of Tasks, Skills or Files, and we couldn't find a Python library that combined all four ([what we found](docs/reference-implementations.md), in Korean).
 
-- **The official Python SDK (`mcp` 2.3.0)** includes the new MCP core and support for asking a question and retrying the request (MRTR). It doesn't include server implementations of Tasks, Skills or Files.
-- **Existing implementations each covered only some of the features.** We didn't find a Python library that offered all four on one server and made them work together ([our findings](docs/reference-implementations.md), in Korean).
-- **Handling failures was harder than implementing the protocol.** We had to stop one approval from being used twice, tools from running before their files arrived, work from being lost or run twice after a restart, and users from accessing each other's tasks.
+The hardest part was dealing with failures:
 
-We made this a **framework** so that each server doesn't have to solve these problems again. You write your tools' business logic, and the library handles the problems above. The roadmap is in [Issues](https://github.com/lsmman/mcp-extensions-kit/issues) and [Milestones](https://github.com/lsmman/mcp-extensions-kit/milestones).
+- A client resends an approved request, and the same project is deleted twice.
+- A tool starts before its file has arrived.
+- After a restart, a task disappears or repeats steps it had already finished.
+- One user can read another user's task.
+
+We put the fixes in a framework so that each new server doesn't have to solve these problems again. See the [issues](https://github.com/lsmman/mcp-extensions-kit/issues) and [milestones](https://github.com/lsmman/mcp-extensions-kit/milestones) for what's next.
 
 ## Quick start
 
@@ -40,7 +46,7 @@ uv run python examples/demo_server.py   # terminal 1
 uv run python examples/demo_client.py   # terminal 2
 ```
 
-The demo is an example server built with this library. Its client sends MCP requests directly and tries each of the four features in turn.
+The demo server uses all four features. The demo client sends plain MCP requests and prints what comes back:
 
 ```text
 == discover: ['io.modelcontextprotocol/files', 'io.modelcontextprotocol/skills', 'io.modelcontextprotocol/tasks']
@@ -79,7 +85,7 @@ server = ExtensionServer(
 )
 ```
 
-`keys` are used to encrypt `requestState` and file URLs. **If you replace a key, any state and URLs issued with it stop working.** To rotate keys, put the new key first and keep the old ones in the list too.
+`keys` are used to encrypt `requestState` and file URLs. If you remove a key, any state and URLs issued with it stop working. To rotate keys, add the new key at the front of the list and keep the old ones after it.
 
 ### 2. Ask the user to confirm (Elicitation)
 
@@ -103,11 +109,16 @@ async def delete_project(call: ToolCall) -> ToolOutput:
     return ToolOutput(f"Deleted {name}.")
 ```
 
-If `call.ask()` has no saved answer, it stops the tool and sends the question to the client. Once the user answers, **the tool function runs again from the beginning**, and this time `call.ask()` returns the saved answer. If the question has changed on that run, the library asks again instead of using the old answer.
+If there's no saved answer, `call.ask()` stops the tool and sends the question to the client. After the user answers, **the function runs again from the top**, and `call.ask()` returns that answer. If the question has changed in the meantime, the user is asked again.
 
-`await call.once()` makes sure each approval is used only once. If the same request is sent again, it is rejected with `-32602`, so **the deletion doesn't run twice**. Don't use forms to collect passwords, API keys, payment details or other sensitive information. Use `UrlRequest` to send the user to an external page instead.
+`await call.once()` uses up the approval. If the same request arrives again, the server rejects it with `-32602`, so the project isn't deleted twice. Never ask for passwords, API keys or payment details in a form. Send the user to a web page with `UrlRequest` instead.
 
 ### 3. Run long LangGraph work (Tasks)
+
+<p align="center">
+  <a href="https://claude.com/resources/articles/skills-over-mcp-tasks-and-more"><img src="https://assets.claude.com/e53adba43ded0a4377bdd900155891633b3edbc7.png" alt="Tasks: Claude hands a long-running job to an MCP server, keeps working, and picks up the result when it's ready." width="640"></a>
+  <br><sub>Image: Anthropic, from the same article</sub>
+</p>
 
 ```python
 from typing import TypedDict
@@ -147,9 +158,9 @@ server.graph_tool(
 )
 ```
 
-- **Clients that support Tasks** get a `taskId` right away. They check progress with `tasks/get` and answer questions with `tasks/update`.
-- **Clients that don't support Tasks** run the same graph within the request. If the graph asks a question, it continues **from where it stopped** after the user answers.
-- **If the server stops,** it picks the task up again after restarting. Completed nodes don't run again, but **a node that was running might**. If a node affects anything outside the graph, make it safe to run more than once.
+Clients that support Tasks get a `taskId` right away. They check progress with `tasks/get` and answer questions with `tasks/update`. For other clients, the graph runs within the request. After each answer, it continues from where it stopped.
+
+If the server stops, it resumes the task after restarting. Finished nodes don't run again, but **a node that was still running might**. If a node sends email, charges a card or changes another system, make sure it's safe to run twice.
 
 ### 4. Receive and return files (File Uploads)
 
@@ -170,7 +181,9 @@ async def summarize_csv(call: ToolCall) -> ToolOutput:
     return ToolOutput(f"{rows} rows.", files=[summary])
 ```
 
-The first call returns an upload URL without running the tool. After uploading the file, the client sends the same request again. The library then **checks the stored file's size and SHA-256 hash, and runs the tool only once**. Files returned by the tool are available through download URLs. `accept` checks only the declared file type, so **your tool must check that the contents are valid**.
+The first call returns an upload URL and doesn't run the tool. The client uploads the file and sends the same request again. The library checks the stored file's size and SHA-256 hash, then runs the tool once. Clients download returned files from separate URLs.
+
+`accept` checks only the file type the client reports. Your tool still needs to check what's in the file.
 
 ### 5. Run the server
 
@@ -181,9 +194,9 @@ app = server.asgi_app()
 uvicorn.run(app, host="127.0.0.1", port=8000, access_log=False)
 ```
 
-**Keep `access_log=False`.** File URLs grant access to the files, and access logs would record them.
+Keep `access_log=False`. Anyone with a file URL can use it until it expires, and access logs would record those URLs.
 
-Without authentication, every request is treated as coming from the same user (`anonymous`), so the server can run only on a local address. To make it public, set up OAuth with `asgi_app(auth=..., token_verifier=...)`. **Each token must include a user ID (`subject`)** to keep each user's tasks and state separate.
+Without authentication, every request is treated as coming from the same user (`anonymous`), so the server accepts only local addresses. To make it public, set up OAuth with `asgi_app(auth=..., token_verifier=...)`. **Every token needs a user ID (`subject`).** Without one, people using the same OAuth client can share tasks and state.
 
 ## Architecture
 
@@ -224,19 +237,18 @@ flowchart TB
 | `store.py` | Uses SQLite transactions for state changes and single-use values |
 | `storage.py` | Stores files without overwriting them, creates signed transfer URLs and removes old files |
 
-Types shared between modules are in [`contracts.py`](src/mcp_extensions_kit/contracts.py). These documents, in Korean, have more detail:
+Shared types are in [`contracts.py`](src/mcp_extensions_kit/contracts.py). For more detail (in Korean):
 
 - [Architecture](docs/architecture.md): structure, where data is stored and trust boundaries
 - [Feature flows](docs/flows.md): request order and failure recovery diagrams for each feature
 - [Implementation basis](docs/implementation-basis.md): the specifications and SDK code behind the implementation
 - [Design and completion criteria](docs/design.md): module interfaces and features left out
 
-## Testing and verification
+## Testing
 
-- **Tests:** all 1,461 tests and the `ruff` checks pass. The tests also cover rejected requests, concurrent requests, server restarts and processes stopped with `SIGKILL`.
-- **Real server:** we checked all four features using the demo client and a server running on uvicorn.
-- **Independent review:** an agent that didn't work on the implementation reviewed its security and how well it follows the specifications. It found no critical or high-severity issues. We fixed the medium-severity issues and the specification violation it found. Details are in [HISTORY.md](HISTORY.md) (Korean).
-- **Not yet tested:** connections with real MCP clients such as Claude. To use file transfers in Claude, the server must also be listed in the Claude Directory and its file host must be approved.
+CI runs 1,461 tests and `ruff` on Linux and macOS with Python 3.11, 3.12 and 3.13. The tests cover rejected and concurrent requests, restarts, and processes stopped with `SIGKILL`. We also ran the demo against a real uvicorn server.
+
+Before v0.1, an agent that hadn't worked on the code reviewed its security and how closely it follows the specifications. It found no critical or high-severity problems. We fixed both medium-severity problems and three lower-severity ones, including a specification violation. The remaining findings are documented as known limitations. See the [development history](HISTORY.md) (in Korean).
 
 ```bash
 uv run pytest
@@ -245,31 +257,29 @@ uv run ruff check .
 
 ## Limitations
 
-- **Single server only:** it uses SQLite, local files and LangGraph's SQLite checkpointer.
-- **File transfers are experimental:** File Uploads is an experimental MCP draft, so the specification may change.
-- **Unsupported features:** inline files, arrays of files, task status notifications and `dynamic` skills.
-- **No usage or retry limits:** there are no usage limits for each user. A task that keeps crashing the server may keep running again until it expires.
-- **Take care when updating dependencies:** `mcp` is pinned to 2.3.0. LangGraph can be any version from 1.2.24 up to, but not including, 2. The library relies on some LangGraph internals, so run the related tests again whenever you update LangGraph.
+- **One server only.** Data is stored in SQLite and local files, and you can't replace LangGraph's SQLite checkpointer yet.
+- **Not tested with real clients.** To transfer files in Claude, your server also has to be listed in the Claude Directory, and its file host has to be approved.
+- **File Uploads may change.** The MCP extension is still an experimental draft.
+- **No usage or retry limits.** Users can create any number of tasks and uploads. A task that keeps crashing the server can run again until it expires.
+- **Not supported yet:** inline files, arrays of files, task status notifications and `dynamic` skills.
+- **Update dependencies carefully.** `mcp` is pinned to 2.3.0. LangGraph can be any version from 1.2.24 up to, but not including, 2. Some code relies on LangGraph internals, so rerun the related tests after each update.
 
 ## Contributing
 
-New here? Start with a [`good first issue`](https://github.com/lsmman/mcp-extensions-kit/labels/good%20first%20issue). **You can start on an unassigned [`status:ready`](https://github.com/lsmman/mcp-extensions-kit/labels/status%3Aready) issue without waiting for permission.** First, check for linked PRs, then leave a comment with a short plan. Issues and PRs in English or Korean are welcome.
+Start with a [`good first issue`](https://github.com/lsmman/mcp-extensions-kit/labels/good%20first%20issue). If a [`status:ready`](https://github.com/lsmman/mcp-extensions-kit/labels/status%3Aready) issue has no assignee or linked PR, comment with a short plan and start. You don't need to wait for a reply. Issues and PRs can be in English or Korean.
 
-- [Contributing guide](CONTRIBUTING.md#english-summary): choosing an issue, PRs, reviews and AI use. It starts with an English summary, and the full guide is in Korean.
-- In Korean: [Governance](GOVERNANCE.md) · [Maintainer guide](docs/maintainer-guide.md) · [Security reporting](SECURITY.md)
-- [Report a bug or something that was hard to use](https://github.com/lsmman/mcp-extensions-kit/issues/new/choose) · [Report a vulnerability privately](https://github.com/lsmman/mcp-extensions-kit/security/advisories/new)
-- In Korean: [Design principles](docs/principles.md) · [How we keep the project reliable](docs/sustainability.md)
-- [Questions and ideas](https://github.com/lsmman/mcp-extensions-kit/discussions)
+- [Contributing guide](CONTRIBUTING.md#english-summary) (starts with an English summary)
+- [Report a bug or something that was hard to use](https://github.com/lsmman/mcp-extensions-kit/issues/new/choose)
+- [Ask a question or share an idea](https://github.com/lsmman/mcp-extensions-kit/discussions)
+- [Report a vulnerability privately](https://github.com/lsmman/mcp-extensions-kit/security/advisories/new)
 
-## More information
-
-These documents are in Korean.
-
-- [Implementation notes](docs/mcp-extensions-implementation-note.md): the notes this project started from. We later found some mistakes in them, so check the architecture and design documents first.
-- [Reference implementations](docs/reference-implementations.md)
-- [Code, testing and safety rules](AGENTS.md)
-- [v0.1 development history](HISTORY.md)
+More project documents, in Korean: [security policy](SECURITY.md), [governance](GOVERNANCE.md), [maintainer guide](docs/maintainer-guide.md), [design principles](docs/principles.md), [maintenance plan](docs/sustainability.md), [coding and safety rules](AGENTS.md), [similar projects](docs/reference-implementations.md) and the [original research notes](docs/mcp-extensions-implementation-note.md). The notes contain some mistakes we found later, so read the architecture and design documents first.
 
 ## License
 
-You can use, modify and distribute this project under the [Apache License 2.0](LICENSE). The [same terms](CONTRIBUTING.md#english-summary) apply to contributions unless you say otherwise.
+[Apache License 2.0](LICENSE). Contributions use the [same license](CONTRIBUTING.md#english-summary) unless you say otherwise. The two Anthropic images load from Anthropic's site. They belong to Anthropic and aren't covered by this license.
+
+## About this project
+
+> [!NOTE]
+> This project implements ideas from Anthropic's article [MCP servers can now ship skills, run tasks, and more with Claude](https://claude.com/resources/articles/skills-over-mcp-tasks-and-more). It's an independent project, not an official Anthropic product.
