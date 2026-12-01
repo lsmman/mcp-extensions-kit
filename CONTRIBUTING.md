@@ -23,7 +23,7 @@
 | 쓰기 불편하거나 헷갈려요 | [불편한 점 알리기](https://github.com/lsmman/mcp-extensions-kit/issues/new?template=friction.yml). 해결 방법은 몰라도 됩니다 |
 | 필요한 기능이 있어요 | [기능 제안](https://github.com/lsmman/mcp-extensions-kit/issues/new?template=feature.yml) |
 | 사용 방법이 궁금해요 | [Discussions](https://github.com/lsmman/mcp-extensions-kit/discussions) |
-| 코드나 문서를 고치고 싶어요 | 아래의 [이슈 고르기](#이슈-고르기) |
+| 코드나 문서를 고치고 싶어요 | 아래의 [이슈 고르기](#이슈-고르기). **외부 기여자는 라이선스를 정한 뒤부터 가능합니다** |
 | 취약점을 찾았어요 | [비공개로 신고](SECURITY.md) |
 
 **코드를 쓰지 않아도 도울 수 있습니다.** 다른 사람의 버그를 재현하거나, 실제 MCP 클라이언트로 시험하거나, 문서대로 따라 하다 막힌 곳을 알려 주세요. 시험한 환경과 결과를 함께 적어 주시면 큰 도움이 됩니다.
@@ -44,7 +44,7 @@
 
 | 라벨 | 의미 | PR을 올려도 되나요? |
 |---|---|---|
-| `status:ready` | 범위와 완료 조건이 정해짐 | **예** |
+| `status:ready` | 범위와 완료 조건이 정해짐 | **예.** 외부 기여자는 라이선스를 정한 뒤부터 가능합니다 |
 | `status:needs-triage` | 유지관리자가 아직 확인하지 않음 | 아니요. 재현 정보와 의견은 환영합니다 |
 | `status:needs-decision` | 유지관리자의 결정이 필요함 | 아니요. 선택지와 근거를 댓글로 남겨 주세요 |
 | `status:needs-design` | 구현하기 전에 설계를 합의해야 함 | 아니요. 설계안을 댓글로 남겨 주세요 |
