@@ -1,0 +1,17 @@
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    groups:
+      # mcp and langgraph stay separate: each needs the manual checks in docs/maintainer-guide.md.
+      other-python:
+        exclude-patterns: ["mcp", "mcp-types", "langgraph*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]

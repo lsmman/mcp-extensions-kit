@@ -247,8 +247,19 @@ uv run ruff check .
 - **사용량과 재시도 제한 없음:** 사용자별 사용량 제한이 없습니다. 서버를 계속 종료시키는 작업도 만료될 때까지 다시 실행될 수 있습니다.
 - **LangGraph 버전 고정:** `mcp`는 2.3.0으로 고정했습니다. LangGraph의 내부 동작에 맞춘 처리가 있어, 버전을 올리면 관련 테스트를 다시 확인해야 합니다.
 
+## 참여하기
+
+처음이라면 [`good first issue`](https://github.com/lsmman/mcp-extensions-kit/labels/good%20first%20issue)를 살펴보세요. **[`status:ready`](https://github.com/lsmman/mcp-extensions-kit/labels/status%3Aready) 이슈는 허락을 기다리지 않고 시작할 수 있습니다.** English issues and PRs are welcome.
+
+- [기여 안내](CONTRIBUTING.md): 이슈 고르기, 개발 환경, PR과 리뷰, AI 사용 규칙
+- [운영 방식](GOVERNANCE.md) · [유지관리자 안내](docs/maintainer-guide.md) · [보안 신고](SECURITY.md)
+- [질문과 아이디어](https://github.com/lsmman/mcp-extensions-kit/discussions)
+
+> 라이선스를 정하기 전([#1](https://github.com/lsmman/mcp-extensions-kit/issues/1))에는 외부 기여 코드를 병합하지 않습니다. 이슈, 설계 의견, 리뷰는 지금도 환영합니다.
+
 ## 참고
 
 - [구현 검토 노트](docs/mcp-extensions-implementation-note.md): 이 프로젝트의 출발점이 된 노트입니다. 이후 조사에서 고칠 점이 발견됐으니 아키텍처와 설계 문서를 우선 참고하세요.
 - [참고 구현 모음](docs/reference-implementations.md)
-- [에이전트 작업 규칙](AGENTS.md)
+- [코드·테스트·안전 규칙](AGENTS.md)
+- [v0.1 개발 기록](HISTORY.md)

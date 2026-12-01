@@ -1,0 +1,12 @@
+# Asks for a maintainer's review on every change.
+*                                        @lsmman @theolimautomation-prog
+
+# These can affect every user or the repository itself, so GitHub asks the owner instead.
+# The last matching rule wins, so only the owner is listed below.
+/.github/                                @lsmman
+/pyproject.toml                          @lsmman
+/uv.lock                                 @lsmman
+/SECURITY.md                             @lsmman
+/GOVERNANCE.md                           @lsmman
+/src/mcp_extensions_kit/contracts.py     @lsmman
+/src/mcp_extensions_kit/state.py         @lsmman
