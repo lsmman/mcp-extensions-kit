@@ -122,6 +122,7 @@ def _to_record(row: sqlite3.Row) -> TaskRecord:
         answers=json.loads(row["answers"]),
         result=_loads_optional(row["result"]),
         error=_loads_optional(row["error"]),
+        graph_version=row["graph_version"] if "graph_version" in row.keys() else None,
     )
 
 
@@ -242,7 +243,7 @@ class SQLiteStore:
         self, conn: sqlite3.Connection, task_id: str, now: float, principal: str | None = None
     ) -> sqlite3.Row | None:
         """The task row if it is not expired (and belongs to `principal`, when given)."""
-        sql = f"SELECT {_COLUMNS} FROM tasks WHERE task_id = ? AND expires_at > ?"
+        sql = "SELECT * FROM tasks WHERE task_id = ? AND expires_at > ?"
         params: list[Any] = [task_id, now]
         if principal is not None:
             sql += " AND principal = ?"
@@ -282,9 +283,18 @@ class SQLiteStore:
             with self._tx() as (conn, _now):
                 if conn.execute("SELECT 1 FROM tasks WHERE task_id = ?", (record.task_id,)).fetchone():
                     raise ValueError("a task with this id already exists")
+                version = record.graph_version
+                extra_column, extra_value, extra_args = "", "", ()
+                if version is not None:
+                    # Migrate only when writing the first versioned task, under the same write lock.
+                    columns = conn.execute("PRAGMA table_info(tasks)")
+                    if "graph_version" not in {col["name"] for col in columns}:
+                        conn.execute("ALTER TABLE tasks ADD COLUMN graph_version TEXT")
+                    extra_column, extra_value, extra_args = ", graph_version", ", ?", (version,)
                 conn.execute(
-                    f"INSERT INTO tasks ({_COLUMNS}, expires_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', '{}', NULL, NULL, NULL, NULL, ?)",
+                    f"INSERT INTO tasks ({_COLUMNS}, expires_at{extra_column}) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', '{}', NULL, NULL, NULL, NULL, ?"
+                    f"{extra_value})",
                     (
                         record.task_id,
                         record.principal,
@@ -297,6 +307,7 @@ class SQLiteStore:
                         record.updated_at,
                         record.ttl_ms,
                         record.created_at + record.ttl_ms / 1000,
+                        *extra_args,
                     ),
                 )
 
@@ -310,7 +321,10 @@ class SQLiteStore:
 
         return await self._run(work)
 
-    async def claim_task(self, task_id: str, owner: str, lease_seconds: float) -> TaskRecord | None:
+    async def claim_task(
+        self, task_id: str, owner: str, lease_seconds: float, *,
+        graph_versions: Mapping[str, str] | None = None,
+    ) -> TaskRecord | None:
         _check_lease_seconds(lease_seconds)
 
         def work() -> TaskRecord | None:
@@ -320,11 +334,14 @@ class SQLiteStore:
                     return None
                 if row["lease_until"] is not None and row["lease_until"] > now:
                     return None
+                record = _to_record(row)
+                if record.graph_version != (graph_versions or {}).get(record.tool):
+                    return None
                 conn.execute(
                     "UPDATE tasks SET lease_owner = ?, lease_until = ? WHERE task_id = ?",
                     (owner, now + lease_seconds, task_id),
                 )
-                return _to_record(row)
+                return record
 
         return await self._run(work)
 
@@ -451,15 +468,21 @@ class SQLiteStore:
 
         return await self._run(work)
 
-    async def claimable_tasks(self, limit: int = 100) -> list[str]:
+    async def claimable_tasks(
+        self, limit: int = 100, *, graph_versions: Mapping[str, str] | None = None
+    ) -> list[str]:
         def work() -> list[str]:
             if limit <= 0:
                 return []
             conn = self._connection()
             now = self._clock()
+            # A fresh or main DB has no version column. The first column with this name wins,
+            # so the trailing NULL supplies it only until the first versioned insert.
+            conn.create_function("registered_version", 1, (graph_versions or {}).get)
             rows = conn.execute(
-                "SELECT task_id FROM tasks WHERE status = 'working' AND expires_at > ? "
-                "AND (lease_until IS NULL OR lease_until <= ?) ORDER BY created_at, rowid LIMIT ?",
+                "SELECT task_id FROM (SELECT rowid AS seq, *, NULL AS graph_version FROM tasks) "
+                "WHERE status = 'working' AND expires_at > ? AND (lease_until IS NULL OR lease_until <= ?) "
+                "AND graph_version IS registered_version(tool) ORDER BY created_at, seq LIMIT ?",
                 (now, now, limit),
             )
             return [row["task_id"] for row in rows]

@@ -7,6 +7,8 @@ Node executions are counted in a file, so counts also work across processes.
 from __future__ import annotations
 
 import asyncio
+import gzip
+import inspect
 import json
 import operator
 import os
@@ -1731,3 +1733,433 @@ def test_a_process_killed_right_after_an_answer_is_used_keeps_that_answer_for_it
     assert done["result"]["structuredContent"]["answers"] == ["A", "B"]
     assert child_counts(tmp_path)["first"] == 1
     assert child_counts(tmp_path)["third"] == 1
+
+
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+@pytest.mark.parametrize("case", ["parallel", "send", "failed", "outer", "inner"])
+def test_graph_version_holds_before_reading_changed_topology(tmp_path, log, backend, case):
+    """All five additional #81 graphs, including the inner rename that can still publish."""
+    memory = InMemorySaver()
+    broken = True
+
+    def build(changed):
+        target = "renamed" if changed else "review"
+
+        def draft(state):
+            log.add("draft")
+            return {}
+
+        def review(state):
+            log.add("review")
+            if case in {"parallel", "send"}:
+                ask_user(form())
+            elif broken:
+                raise RuntimeError("example node failure")
+            log.add("approved")
+            return {}
+
+        def publish(state):
+            log.add("publish")
+            return {"who": "published"}
+
+        if case in {"inner", "outer"}:
+            inner = linear((target if case == "inner" else "review", review))
+            return linear(("draft", draft), (target if case == "outer" else "outer", inner.compile()),
+                          ("publish", publish))
+        graph = StateGraph(Free)
+        graph.add_node("draft", draft)
+        graph.add_node(target, review)
+        graph.add_node("publish", publish)
+        graph.add_edge(START, "draft")
+        if case == "send":
+            graph.add_conditional_edges("draft", lambda state: [Send(target, state)], [target])
+        else:
+            graph.add_edge("draft", target)
+        if case == "parallel":
+            graph.add_node("second", lambda state: {"greeting": ask_user(form()).content["name"]})
+            graph.add_edge("draft", "second")
+            graph.add_edge([target, "second"], "publish")
+        else:
+            graph.add_edge(target, "publish")
+        graph.add_edge("publish", END)
+        return graph
+
+    @asynccontextmanager
+    async def open_runner(version, changed=False):
+        # The same tests run against main and reach the original false success there.
+        supported = "graph_version" in inspect.signature(GraphRunner).parameters
+        options = {"graph_version": version} if supported else {}
+        if backend == "sqlite":
+            async with runner_on(tmp_path / "graph.db", build(changed), **options) as runner:
+                yield runner
+        else:
+            yield GraphRunner(build(changed), memory, name="g", **options)
+
+    async def main():
+        nonlocal broken
+        answers = {}
+        async with open_runner("v1") as original:
+            if case in {"parallel", "send"}:
+                paused = await original.advance("run", {"who": "example"}, {})
+                answers = {key: accept("yes") for key in paused.requests}
+                assert len(answers) == (2 if case == "parallel" else 1)
+            else:
+                with pytest.raises(RuntimeError, match="example node failure"):
+                    await original.advance("run", {"who": "example"}, {})
+        before = log.counts()
+        broken = False
+        async with open_runner("v2", changed=True) as incompatible:
+            try:
+                result = await incompatible.advance("run", {}, answers)
+            except RuntimeError as exc:
+                assert "graph version" in str(exc)
+            else:
+                assert not isinstance(result, Completed) or result.result["isError"], "false success"
+                pytest.fail("expected a graph version hold")
+        assert log.counts() == before
+        async with open_runner("v1") as restored:
+            assert structured(await restored.advance("run", {}, answers))["who"] == "published"
+            assert structured(await restored.advance("run", {}, {}))["who"] == "published"
+        async with open_runner("v2", changed=True) as deployed:
+            with pytest.raises(graph_module.GraphVersionHold):
+                await deployed.advance("run", {}, {})
+        assert log.counts()["draft"] == log.counts()["publish"] == log.counts()["approved"] == 1
+
+    anyio.run(main)
+
+
+@pytest.mark.parametrize("original,current", [("v1", "v2"), ("v1", None)])
+def test_versioned_conditional_end_requires_original_version(tmp_path, log, original, current):
+    graph = StateGraph(Free)
+
+    def draft(state):
+        log.add("draft")
+        return state
+
+    def publish(state):
+        log.add("publish")
+        return state
+
+    graph.add_node("draft", draft)
+    graph.add_node("publish", publish)
+    graph.add_edge(START, "draft")
+    graph.add_conditional_edges("draft", lambda state: END if state["who"] == "stop" else "publish")
+    graph.add_edge("publish", END)
+
+    async def main():
+        async with runner_on(tmp_path / "g.db", graph, graph_version=original) as first:
+            done = await first.advance("run", {"who": "stop"}, {})
+        async with runner_on(tmp_path / "g.db", graph, graph_version=current) as restarted:
+            with pytest.raises(graph_module.GraphVersionHold):
+                await restarted.advance("run", {}, {})
+        async with runner_on(tmp_path / "g.db", graph, graph_version=original) as restored:
+            assert await restored.advance("run", {}, {}) == done
+        assert structured(done) == {"who": "stop"} and log.counts() == {"draft": 1}
+
+    anyio.run(main)
+
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+def test_exact_graph_version_and_removal(tmp_path, log, backend):
+    memory = InMemorySaver()
+
+    @asynccontextmanager
+    async def registered(version):
+        if backend == "memory":
+            yield GraphRunner(build_ask(log), memory, name="g", graph_version=version)
+        else:
+            async with runner_on(tmp_path / "g.db", build_ask(log), graph_version=version) as runner:
+                yield runner
+
+    async def main():
+        version = "v\x00é😀"
+        async with registered(version) as first:
+            paused = await first.advance("run", {}, {})
+        answers = {sole(paused): accept("yes")}
+        before = log.counts()
+        for mismatch in (None, version.replace("\x00", ""), "v\x00e\u0301😀"):
+            async with registered(mismatch) as other:
+                with pytest.raises(RuntimeError, match="graph version"):
+                    await other.advance("run", {}, answers)
+            assert log.counts() == before
+        async with registered(version) as original:
+            assert isinstance(await original.advance("run", {}, answers), Completed)
+        async with registered("v2") as other:
+            with pytest.raises(graph_module.GraphVersionHold):
+                await other.advance("run", {}, {})
+        assert log.counts()["finish"] == 1
+
+    anyio.run(main)
+
+
+def legacy_review_graph(scheduled, events):
+    field = "branch:to:review" if scheduled else "branch:to:label"
+    state = TypedDict("LegacyState", {field: str | None, "finished": bool}, total=False)
+
+    def draft(data):
+        events.append("draft")
+        return {field: "label" if scheduled else None, "finished": not scheduled}
+
+    def review(data):
+        events.append("review")
+        return {"finished": True}
+
+    graph = StateGraph(state)
+    graph.add_node("draft", draft)
+    graph.add_node("review", review)
+    graph.add_edge(START, "draft")
+    graph.add_edge("draft", END)
+    graph.add_edge("review", END)
+    return graph
+
+
+@pytest.mark.parametrize("scheduled", [True, False], ids=["before-review", "completed-null-label"])
+@pytest.mark.parametrize("version", [None, "new"])
+def test_direct_resume_from_main_database(tmp_path, scheduled, version):
+    """main created both checkpoints and supplied the expected result and node trace."""
+    fixture = Path(__file__).with_name("fixtures") / "direct-main-95a5ec6.json.gz"
+    with gzip.open(fixture, "rt") as file:
+        baseline = json.load(file)
+    db = tmp_path / "graph.db"
+    with sqlite3.connect(db) as conn:
+        conn.executescript(baseline["database"])
+    name = "scheduled" if scheduled else "completed"
+    events = []
+    graph = legacy_review_graph(scheduled, events)
+
+    async def main():
+        if version is not None:
+            # Main never recorded a version for either direct run.
+            async with runner_on(db, graph, graph_version=version) as changed:
+                with pytest.raises(RuntimeError, match="graph version"):
+                    await changed.advance(name, {}, {})
+            assert events == []
+        async with runner_on(db, graph) as compatible:
+            result = await compatible.advance(name, {}, {})
+            assert isinstance(result, Completed)
+            assert {"result": result.result, "nodes": events} == baseline[name]
+            assert await compatible.advance(name, {}, {}) == result
+            assert events == baseline[name]["nodes"]
+
+    anyio.run(main)
+
+
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+@pytest.mark.parametrize("change", ["rename", "remove"])
+@pytest.mark.parametrize("stop", ["question", "crash"])
+def test_unversioned_checkpoint_holds_before_changed_graph(tmp_path, backend, change, stop):
+    memory = InMemorySaver()
+    events = []
+    crashed = False
+
+    def build(review_name):
+        def draft(state):
+            events.append("draft")
+            return {"who": "draft"}
+
+        def review(state):
+            nonlocal crashed
+            events.append("review")
+            if stop == "question":
+                ask_user(form())
+            elif not crashed:
+                crashed = True
+                raise Die()
+            return {"who": "reviewed"}
+
+        def publish(state):
+            events.append("publish")
+            assert state["who"] == "reviewed"
+            return {"who": "published"}
+
+        nodes = [("draft", draft)]
+        if review_name:
+            nodes.append((review_name, review))
+        return linear(*nodes, ("publish", publish))
+
+    @asynccontextmanager
+    async def deploy(review_name, **options):
+        graph = build(review_name)
+        if backend == "sqlite":
+            async with runner_on(tmp_path / "checkpoint.db", graph, **options) as runner:
+                yield runner
+        else:
+            yield GraphRunner(graph, memory, name="g", **options)
+
+    async def main():
+        answers = {}
+        async with deploy("review") as original:
+            if stop == "question":
+                question = await original.advance("run", {}, {})
+                answers[sole(question)] = accept("ok")
+            else:
+                with pytest.raises(Die):
+                    await original.advance("run", {}, {})
+        supports_version = "graph_version" in inspect.signature(GraphRunner).parameters
+        options = {"graph_version": "v2"} if supports_version else {}
+        async with deploy("renamed" if change == "rename" else None, **options) as changed:
+            try:
+                result = await changed.advance("run", {}, answers)
+            except RuntimeError as exc:
+                assert "graph version" in str(exc)
+            else:
+                pytest.fail(f"expected a hold, got {result!r}")
+        assert events == ["draft", "review"]
+        async with deploy("review") as restored:
+            done = await restored.advance("run", {}, answers)
+        assert structured(done)["who"] == "published"
+        assert events == ["draft", "review", "review", "publish"]
+
+    anyio.run(main)
+
+
+@pytest.fixture(params=["memory", "sqlite"])
+def deploy_graph(tmp_path, request):
+    memory = InMemorySaver()
+
+    @asynccontextmanager
+    async def deploy(graph, **options):
+        if request.param == "memory":
+            yield GraphRunner(graph, memory, name="g", **options)
+        else:
+            async with runner_on(tmp_path / "graph.db", graph, **options) as runner:
+                yield runner
+
+    return deploy
+
+
+@pytest.mark.parametrize("key,value", [("answer", "done"), ("join::review", set())])
+def test_first_version_holds_completed_direct_run(deploy_graph, key, value, monkeypatch):
+    state = TypedDict("LegacyState", {key: object})
+    calls = []
+
+    def draft(data):
+        calls.append("draft")
+        return {key: value}
+
+    graph = linear(("draft", draft), state=state)
+
+    async def main():
+        async with deploy_graph(graph) as original:
+            done = await original.advance("run", {}, {})
+            assert structured(done) == {key: [] if isinstance(value, set) else value}
+        async with deploy_graph(graph, graph_version="v2") as changed:
+            def unexpected_read(*args, **kwargs):
+                pytest.fail("the new graph inspected an unversioned checkpoint")
+
+            monkeypatch.setattr(changed._graph, "aget_state", unexpected_read)
+            with pytest.raises(graph_module.GraphVersionHold):
+                await changed.advance("run", {}, {})
+        async with deploy_graph(graph) as restored:
+            assert await restored.advance("run", {}, {}) == done
+        assert calls == ["draft"]
+
+    anyio.run(main)
+
+
+@pytest.mark.parametrize("original_version", [None, "v1"])
+@pytest.mark.parametrize("new_node", ["renamed", None], ids=["rename", "remove"])
+def test_version_holds_interrupted_empty_join(deploy_graph, original_version, new_node):
+    async def main():
+        entries = []
+        entered = anyio.Event()
+
+        async def review(state):
+            entries.append("review")
+            if len(entries) == 1:
+                entered.set()
+                await anyio.sleep_forever()
+            raise Die("original review resumed")
+
+        def build(name):
+            graph = StateGraph(Free)
+            graph.add_node("draft", lambda state: {})
+            graph.add_edge(START, "draft")
+            graph.add_edge("draft", END)
+            if name is not None:
+                graph.add_node(name, review)
+                graph.add_edge([], name)
+                graph.add_edge(name, END)
+            return graph
+
+        options = {"graph_version": original_version} if original_version is not None else {}
+        async with deploy_graph(build("review"), **options) as original, anyio.create_task_group() as group:
+            group.start_soon(original.advance, "run", {"who": "waiting"}, {})
+            with anyio.fail_after(5):
+                await entered.wait()
+            group.cancel_scope.cancel()
+        async with deploy_graph(build(new_node), graph_version="v2") as changed:
+            with pytest.raises(graph_module.GraphVersionHold):
+                await changed.advance("run", {}, {})
+        assert entries == ["review"]
+        async with deploy_graph(build("review"), **options) as restored:
+            with pytest.raises(Die, match="original review resumed"):
+                await restored.advance("run", {}, {})
+        assert entries == ["review", "review"]
+
+    anyio.run(main)
+
+
+def test_version_hold_before_and_after_original_result_is_ready(deploy_graph):
+    calls = []
+
+    def finish(state):
+        calls.append("finish")
+        return {"who": "done"}
+
+    def broken_result(output):
+        raise ValueError("result unavailable")
+
+    graph = linear(("finish", finish))
+
+    async def main():
+        async with deploy_graph(graph, graph_version="v1", to_result=broken_result) as first:
+            with pytest.raises(ValueError, match="result unavailable"):
+                await first.advance("run", {}, {})
+        async with deploy_graph(graph, graph_version="v2") as other:
+            with pytest.raises(graph_module.GraphVersionHold):
+                await other.advance("run", {}, {})
+        async with deploy_graph(graph, graph_version="v1") as restored:
+            assert structured(await restored.advance("run", {}, {})) == {"who": "done"}
+        async with deploy_graph(graph, graph_version="v2") as other:
+            with pytest.raises(graph_module.GraphVersionHold):
+                await other.advance("run", {}, {})
+        assert calls == ["finish"]
+
+    anyio.run(main)
+
+
+@pytest.mark.parametrize("declined", [True, False], ids=["error", "success"])
+@pytest.mark.parametrize("current", ["v2", None], ids=["changed", "removed"])
+def test_reading_direct_result_requires_original_version(deploy_graph, declined, current):
+    class Publication(TypedDict):
+        published: bool
+
+    class Decision(Publication):
+        declined: bool
+
+    calls = []
+
+    def finish(state):
+        calls.append("finish")
+        return {"declined": declined, "published": False}
+
+    def as_result(output):
+        calls.append("convert")
+        return {"content": [], "isError": output.get("declined", False), "structuredContent": output}
+
+    original = linear(("finish", finish), state=Decision)
+    changed = linear(("publish", finish), state=Publication)
+
+    async def main():
+        async with deploy_graph(original, graph_version="v1", to_result=as_result) as runner:
+            done = await runner.advance("run", {}, {})
+            assert done.result["isError"] is declined
+        async with deploy_graph(changed, graph_version=current, to_result=as_result) as runner:
+            with pytest.raises(graph_module.GraphVersionHold):
+                await runner.advance("run", {}, {})
+        assert calls == ["finish", "convert"]
+        async with deploy_graph(original, graph_version="v1", to_result=as_result) as runner:
+            assert await runner.advance("run", {}, {}) == done
+        assert calls == ["finish", "convert", "convert"]
+
+    anyio.run(main)

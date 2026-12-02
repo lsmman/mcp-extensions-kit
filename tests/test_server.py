@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import inspect
 import itertools
 import json
 import logging
@@ -3377,5 +3378,232 @@ def test_non_finite_numbers_are_rejected_before_anything_runs(tmp_path, number):
                 assert "requestState" not in result and "uploads" not in result
             assert fx.started == [] and fx.runs == []
             assert checkpoint_rows(tmp_path) == 0 and task_rows(tmp_path) == 0
+
+    anyio.run(main)
+
+
+def versioned_server(
+    tmp_path, version, change, events, *, task=True, stop=None, clock=time.time, schema=None
+):
+    srv = mk(tmp_path, clock=clock)
+    graph = StateGraph(GState)
+
+    def draft(state):
+        events.append("draft")
+        return {}
+
+    def review(state):
+        events.append("review")
+        if stop:
+            stop()
+        if change != "no-question":
+            ask_user(FormRequest("Name?", NAME_FORM))
+        return {"name": "reviewed"}
+
+    def publish(state):
+        events.append("publish")
+        return {"done": state.get("name", "skipped")}
+
+    graph.add_node("draft", draft)
+    graph.add_node("publish", publish)
+    graph.add_edge(START, "draft")
+    if change == "removed":
+        graph.add_edge("draft", "publish")
+    else:
+        name = "renamed" if change == "renamed" else "review"
+        graph.add_node(name, review)
+        graph.add_edge("draft", name)
+        graph.add_edge(name, "publish")
+    graph.add_edge("publish", END)
+    options = {}
+    if version is not None and "graph_version" in inspect.signature(srv.graph_tool).parameters:
+        options["graph_version"] = version
+    srv.graph_tool("g", graph, description="Example", input_schema=schema or {"type": "object"},
+                   task=task, **options)
+    return srv
+
+
+@pytest.mark.parametrize("task", [False, True], ids=["inline", "task"])
+@pytest.mark.parametrize("change", ["renamed", "removed"])
+@pytest.mark.parametrize("original,current", [("v1", "v2"), (None, "v2"), ("v1", None)])
+def test_graph_version_holds_and_restores_question(
+    tmp_path, caplog, monkeypatch, task, change, original, current
+):
+    events = []
+    arguments = {"topic": SECRET}
+    watch_logs(caplog)
+    constructor = server_module.GraphRunner
+
+    # A wrapper need not expose a version. The registration still owns the deployment decision.
+    def wrapped(*args, **kwargs):
+        runner = constructor(*args, **kwargs)
+        return SimpleNamespace(
+            advance=runner.advance, delete=runner.delete, _checkpointer=runner._checkpointer
+        )
+
+    monkeypatch.setattr(server_module, "GraphRunner", wrapped)
+
+    async def main():
+        async with serving(versioned_server(tmp_path, original, "", events, task=task)) as rpc:
+            first = await rpc.ok("g", arguments)
+            if task:
+                task_id = first["taskId"]
+                first = await poll(rpc, task_id, "input_required")
+            answers = {next(iter(first["inputRequests"])): accept(name=SECRET)}
+
+        async with serving(versioned_server(tmp_path, current, change, events, task=task)) as rpc:
+            if task:
+                held = (await rpc.task("tasks/get", task_id)).json()["result"]
+                reply = (await rpc.task("tasks/update", task_id, inputResponses=answers)).json()
+                if "result" in reply:  # On main the answer instead completes the incompatible graph.
+                    completed = await poll(rpc, task_id, "completed")
+                    pytest.fail(f"unexpected completion: {completed['result']['isError']=}")
+                assert held["status"] == "input_required" and "result" not in held
+                assert reply["error"]["message"] == held["statusMessage"]
+            else:
+                reply = (await rpc.tool("g", arguments, state=first["requestState"], answers=answers)).json()
+            assert reply.get("result", {}).get("isError") is not False
+            assert "graph version" in reply["error"]["message"]
+            assert reply["error"]["data"] == {"retryable": True}
+            assert SECRET not in json.dumps(reply) and SECRET not in caplog.text
+            assert events == ["draft", "review"]
+
+        async with serving(versioned_server(tmp_path, original, "", events, task=task)) as rpc:
+            if task:
+                assert "result" in (await rpc.task("tasks/update", task_id, inputResponses=answers)).json()
+                result = (await poll(rpc, task_id, "completed"))["result"]
+            else:
+                result = await rpc.ok("g", arguments, state=first["requestState"], answers=answers)
+            assert result["structuredContent"]["done"] == "reviewed"
+        if task:
+            async with serving(versioned_server(tmp_path, "v2", change, events)) as rpc:
+                assert (await poll(rpc, task_id, "completed"))["result"] == result
+        assert events == ["draft", "review", "review", "publish"]
+
+    anyio.run(main)
+
+
+def test_graph_version_holds_working_task_after_sigkill(tmp_path):
+    import signal
+    import subprocess
+    import sys
+
+    # Killing inside review leaves the preceding sync checkpoint and the task lease on disk.
+    script = """
+import os, signal
+from pathlib import Path
+from test_server import anyio, serving, versioned_server
+
+async def run():
+    def stop():
+        Path("entered").touch()
+        os.kill(os.getpid(), signal.SIGKILL)
+    server = versioned_server(Path("."), "v1", "no-question", [], stop=stop, clock=lambda: 1000)
+    async with serving(server) as rpc:
+        await rpc.ok("g", {"topic": "example"})
+        await anyio.sleep_forever()
+
+anyio.run(run)
+"""
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(Path(__file__).resolve().parent),
+                                                      os.environ.get("PYTHONPATH", ""))))
+    child = subprocess.run([sys.executable, "-c", script], cwd=tmp_path, env=env, timeout=20)
+    assert child.returncode == -signal.SIGKILL and (tmp_path / "entered").exists()
+    with sqlite3.connect(tmp_path / "d" / "tasks.db") as db:
+        (task_id,) = db.execute("SELECT task_id FROM tasks").fetchone()
+    events = []
+
+    async def main():
+        changed = versioned_server(tmp_path, "v2", "renamed", events, clock=lambda: 1100)
+        async with serving(changed) as rpc:
+            await changed._tasks._claim_available()  # include a real recovery pass before polling
+            held = (await rpc.task("tasks/get", task_id)).json()["result"]
+            if "statusMessage" not in held:
+                completed = await poll(rpc, task_id, "completed")
+                pytest.fail(f"unexpected completion: {completed['result']['isError']=}")
+            assert held["status"] == "working" and "graph version" in held["statusMessage"]
+            assert "result" not in held and not events
+        original = versioned_server(tmp_path, "v1", "no-question", events, clock=lambda: 1100)
+        async with serving(original) as rpc:
+            result = (await poll(rpc, task_id, "completed"))["result"]
+            assert result["structuredContent"]["done"] == "reviewed"
+        assert events == ["review", "publish"]
+
+    anyio.run(main)
+
+
+@pytest.mark.parametrize("version", ["", "   ", 3, False, "\ud83d\ude00", "\ud800"])
+def test_graph_version_requires_nonempty_text(tmp_path, version):
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from mcp_extensions_kit.graph import GraphRunner
+
+    with pytest.raises((ValueError, TypeError), match="graph_version"):
+        versioned_server(tmp_path, version, "", [])
+    with pytest.raises((ValueError, TypeError), match="graph_version"):
+        GraphRunner(StateGraph(GState), InMemorySaver(), name="g", graph_version=version)
+
+
+async def observe_unversioned_restart(tmp_path, payload):
+    from mcp_extensions_kit.contracts import CallInfo
+
+    events = []
+    server = versioned_server(tmp_path, None, "", events, clock=lambda: 1000)
+    args = {"topic": "example"}
+    async with serving(server) as rpc:
+        pending = await poll(rpc, "example-task", "input_required")
+        key = next(iter(pending["inputRequests"]))
+        await rpc.task("tasks/update", "example-task", inputResponses={key: accept(name="yes")})
+        complete = await poll(rpc, "example-task", "completed")
+        state = server._codec.seal(
+            server_module.GRAPH_PURPOSE, payload,
+            binding=CallInfo("g", args, "anonymous").binding, expires_at=payload["exp"],
+        )
+        inline = rpc.as_(caps={"elicitation": {"form": {}}})
+        inline_key = next(iter(payload["pending"]))
+        result = await inline.ok("g", args, state=state, answers={inline_key: accept(name="yes")})
+        replay = error(await inline.tool("g", args, state=state))
+    with sqlite3.connect(tmp_path / "d" / "tasks.db") as db:
+        task_dump = list(db.iterdump())
+    return {"pending": pending, "complete": complete, "inline": result, "replay": replay,
+            "events": events, "task_dump": task_dump}
+
+
+def test_unversioned_restart_matches_main_database(tmp_path, caplog):
+    """Both DBs, the pre-seal payload and observations came from main 95a5ec6, at clock=1000."""
+    import gzip
+
+    fixture = Path(__file__).with_name("fixtures") / "graph-main-95a5ec6.json.gz"
+    with gzip.open(fixture, "rt") as file:
+        baseline = json.load(file)
+    directory = tmp_path / "d"
+    directory.mkdir()
+    for name, dump in baseline["databases"].items():
+        with sqlite3.connect(directory / name) as db:
+            db.executescript(dump)
+    observed = anyio.run(observe_unversioned_restart, tmp_path, baseline["payload"])
+    assert observed == baseline["observed"]
+    assert not [r for r in caplog.records if r.name.startswith("mcp_extensions_kit") and r.levelno >= 30]
+
+@pytest.mark.parametrize("version", [None, "v2"])
+@pytest.mark.parametrize(("task", "strict"), [(False, True), (True, True), (True, False)])
+def test_inline_version_hold_before_changed_schema(tmp_path, version, task, strict):
+    args = {"topic": "example"}
+    events = []
+
+    async def main():
+        async with serving(versioned_server(tmp_path, "v1", "", events, task=False)) as rpc:
+            first = await rpc.ok("g", args)
+        retry = dict(state=first["requestState"], answers={question_key(first): accept(name="ok")})
+        schema = {"type": "object", "required": ["new_required_field"]} if strict else None
+        changed = versioned_server(tmp_path, version, "removed", events, task=task, schema=schema)
+        async with serving(changed) as rpc:
+            held = (await rpc.tool("g", args, **retry)).json()
+            assert held.get("error", {}).get("data") == {"retryable": True}
+            assert held["error"]["code"] == (-32602 if version is None else -32000)
+            assert events == ["draft", "review"]
+        async with serving(versioned_server(tmp_path, "v1", "", events, task=False)) as rpc:
+            assert (await rpc.ok("g", args, **retry))["structuredContent"]["done"] == "reviewed"
+        assert events == ["draft", "review", "review", "publish"]
 
     anyio.run(main)

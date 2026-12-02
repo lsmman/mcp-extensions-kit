@@ -171,7 +171,7 @@ def ask_user(request: FormRequest | UrlRequest) -> ElicitAnswer: ...   # 노드�
 class GraphRunner:   # Runner 구현
     def __init__(self, builder: StateGraph, checkpointer: BaseCheckpointSaver, *, name: str,
                  to_input: Callable[[JSON], Any] = dict,
-                 to_result: Callable[[Any], JSON] | None = None): ...
+                 to_result: Callable[[Any], JSON] | None = None, graph_version: str | None = None): ...
     async def delete(self, run_id: str) -> None: ...
 ```
 
@@ -185,11 +185,32 @@ class GraphRunner:   # Runner 구현
 - 서브그래프 안의 질문은 같은 방식으로 안전한지 확인할 수 없어 `UnsupportedInterrupt`로 거부합니다.
 - 이 처리에는 LangGraph의 비공개 함수 `_interrupt_id`를 사용합니다. LangGraph 버전을 올리면 관련 테스트를 다시 확인해야 합니다.
 
+#### 배포가 바뀐 뒤 그래프 재개
+
+`graph_version`은 배포자가 정하는 비어 있지 않은 문자열입니다. 대기하던 노드를 삭제하거나 이름을 바꾸면 LangGraph가 남은 작업이 없는 것처럼 상태를 읽을 수 있습니다. 서브그래프 안쪽 노드가 바뀌면 해당 작업을 건너뛰고 다음 노드까지 실행할 수 있습니다. 그래서 현재 그래프로 체크포인트를 해석하기 전에 등록 버전을 비교합니다. 노드·서브그래프·엣지·`defer`·입출력 변환기를 바꿀 때 진행 중인 실행에 영향이 있으면 버전도 바꿔야 합니다. 같은 버전을 재사용하면 코드 변경은 감지할 수 없습니다. 서브그래프 안에서 묻는 질문에는 기존의 `UnsupportedInterrupt` 제한이 적용됩니다.
+
+| 실행 경로 | 버전을 기록하는 곳 | 실행 기록과 현재 등록의 버전이 다를 때 (한쪽만 생략한 경우 포함) |
+|---|---|---|
+| Task | 최초 버전 지정 Task를 만들 때 nullable TEXT 컬럼 하나를 추가합니다. 컬럼 추가와 버전을 담은 행 삽입은 같은 트랜잭션입니다. | 큐에서 임대 후보 수를 제한하기 전에 버전을 비교합니다. 임대 트랜잭션과 답변 저장 전에도 버전을 확인합니다. 조회 시 현재 상태와 고정 안내 문구를 반환합니다. 완료한 Task는 기존 결과를 반환합니다. |
+| 요청 안에서 실행 | 질문을 돌려줄 때 봉인하는 `requestState` | 같은 요청에 묶인 유효한 상태라면 새 입력 스키마를 검사하거나 상태를 소비하기 전에 재시도 가능한 오류를 반환합니다. 만료 전에 원래 등록으로 같은 상태와 답을 다시 보내면 이어집니다. |
+| 직접 사용하는 `GraphRunner` | 체크포인트 메타데이터의 JSON 버전 문자열 | 결과를 조회할 때도 무버전을 포함해 등록 버전이 정확히 일치해야 하며, 다르면 결과를 재구성하기 전에 `GraphVersionHold`로 보류합니다. |
+
+서버는 `graph_tool` 등록에서 버전을 읽습니다. 실행기가 교체되어도 같은 기준을 적용합니다. 기록에 버전이 없는 실행은 원래의 무버전 등록을 복원하면 이어집니다. 양쪽 모두 버전이 없으면 기존 재개·저장 방식을 사용합니다. 버전은 UTF-8로 표현 가능한 문자열이어야 하며 정규화하지 않습니다. 보류해도 Task나 요청 상태의 기존 유효 기간은 연장되지 않습니다.
+
+직접 `TaskManager`를 구성할 때는 도구별 `graph_versions`가 등록 버전입니다. 이 인자를 생략하고 `GraphRunner`를 직접 등록하면 생성할 때 지정한 버전을 한 번 읽습니다. Task를 재개할 때는 등록과 Task 행을 비교합니다. 실행기가 별도로 버전 보류를 알리면 Task는 미완료 상태로 남습니다.
+
+처음 버전을 지정하면 저장된 직접 실행은 모두 새 그래프로 읽기 전에 보류합니다. 이미 완료한 무버전 직접 실행의 결과는 원래 무버전 등록에서 조회할 수 있습니다. Task는 별도로 종결 상태와 결과를 보관하므로 버전 추가 후에도 저장한 결과를 그대로 반환합니다.
+
+요청 안에서 발급한 상태는 새 등록이 Tasks를 켜더라도 버전을 먼저 검사합니다. 등록에서 버전을 제거한 경우 오류 코드는 main과 같은 `-32602`이며, `data.retryable`은 `true`입니다. 만료 전에 원래 등록으로 같은 상태와 답을 다시 보낼 수 있습니다.
+
+`graph_version`을 처음 지정하거나 호환되지 않는 코드를 배포하기 전에 원래 등록에서 진행 중인 실행을 마치거나 취소하세요. LangGraph도 중단된 실행이 남아 있는 동안 기존 노드를 유지하도록 안내합니다. 백업 복원, 마지막 단계와 결과 저장 사이의 장애, 문서화된 경로 밖에서 다른 실행기에 작업을 넘기는 경우는 보호 범위에서 제외합니다. [LangGraph 배포 지침](https://docs.langchain.com/oss/python/langgraph/backward-compatibility)
+
 ### `tasks.py`
 
 ```python
 class TaskManager:
     def __init__(self, store: Store, runners: Mapping[str, Runner], *,
+                 graph_versions: Mapping[str, str] | None = None,
                  ttl_ms: int = 86_400_000, poll_interval_ms: int = 1000,
                  lease_seconds: float = 30, clock: Callable[[], float] = time.time,
                  on_expired: Callable[[str], Awaitable[None]] | None = None): ...
@@ -228,7 +249,7 @@ class ExtensionServer:
                  clock: Callable[[], float] = time.time): ...
     def tool(self, name, *, description, input_schema, files=None, annotations=None): ...  # 데코레이터
     def graph_tool(self, name, builder, *, description, input_schema, to_input=dict,
-                   to_result=None, task=True, annotations=None) -> None: ...
+                   to_result=None, task=True, graph_version=None, annotations=None) -> None: ...
     def asgi_app(self, *, auth=None, token_verifier=None, host="127.0.0.1",
                  transport_security=None) -> Starlette: ...
 ```

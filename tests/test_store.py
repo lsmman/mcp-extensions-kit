@@ -1169,3 +1169,21 @@ def test_separate_processes_agree_on_one_winner(db_path):
         outputs.append(out.split())
     assert sum(int(claimed) for claimed, _ in outputs) == 1
     assert sum(int(consumed) for _, consumed in outputs) == 1
+
+
+@anyio_test
+async def test_first_versioned_task_migrates_and_inserts_atomically(db_path, clock):
+    async with open_store(db_path, clock) as store:
+        await store.create_task(record("old"))
+        with sqlite3.connect(db_path) as db:
+            db.execute("""
+                CREATE TRIGGER reject_example BEFORE INSERT ON tasks WHEN NEW.task_id = 'reject'
+                BEGIN SELECT RAISE(ABORT, 'rejected'); END
+            """)
+        with pytest.raises(sqlite3.IntegrityError, match="rejected"):
+            await store.create_task(record("reject", graph_version="v1"))
+        with sqlite3.connect(db_path) as db:
+            assert "graph_version" not in {r[1] for r in db.execute("PRAGMA table_info(tasks)")}
+        await store.create_task(record("new", graph_version="v1"))
+        with sqlite3.connect(db_path) as db:
+            assert dict(db.execute("SELECT task_id, graph_version FROM tasks")) == {"old": None, "new": "v1"}

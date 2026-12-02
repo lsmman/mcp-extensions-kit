@@ -34,6 +34,7 @@ from .contracts import (
     JSON,
     Completed,
     ElicitAnswer,
+    GraphVersionHold,
     NeedsInput,
     Outcome,
     canonical_json,
@@ -112,6 +113,16 @@ class _Lock:
     users: int = 0
 
 
+def _check_graph_version(version: str | None) -> None:
+    if version is not None and (not isinstance(version, str) or not version.strip()):
+        raise ValueError("graph_version must be non-empty text")
+    if version is not None:
+        try:
+            str.encode(version, "utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("graph_version must be Unicode scalar text") from None
+
+
 class GraphRunner:
     """A `Runner` backed by a LangGraph `StateGraph` and a checkpointer.
 
@@ -130,9 +141,12 @@ class GraphRunner:
         checkpointer: BaseCheckpointSaver,
         *,
         name: str,
+        graph_version: str | None = None,
         to_input: Callable[[JSON], Any] = dict,
         to_result: Callable[[Any], JSON] | None = None,
     ) -> None:
+        _check_graph_version(graph_version)
+        self.graph_version = graph_version
         self._graph = builder.compile(checkpointer=checkpointer)
         self._checkpointer = checkpointer
         self._name = name
@@ -153,7 +167,7 @@ class GraphRunner:
         - a question is pending and one has no answer: return NeedsInput with every pending
           question, answered ones included, and run nothing;
         - unfinished with no pending question (the process died mid-run): continue;
-        - finished: return the saved result without running anything.
+        - finished: rebuild the result from the saved output without running any nodes.
 
         One exception to "run nothing": if a node already stored its answer but then failed,
         the persisted state cannot show its next question until the node runs again. The node
@@ -173,10 +187,16 @@ class GraphRunner:
         Raises UnsupportedInterrupt if any pending interrupt is not an `ask_user` question
         (including questions asked inside subgraphs) or the graph paused without a question.
         """
+        return await self._advance(run_id, arguments, answers, managed=False)
+
+    async def _advance(self, run_id, arguments, answers, *, managed: bool) -> Outcome:
         thread_id = self._thread_id(run_id)
         async with self._exclusive(thread_id):
             config = self._config(thread_id)
-            view = await self._read(config)
+            if not managed and self.graph_version is not None:
+                # JSON quoting preserves literal NULs through saver metadata serialization.
+                config["metadata"] = {"kit_graph_registration": json.dumps({"version": self.graph_version})}
+            view = await self._read(config, managed=managed)
             run = self._plan(view, answers)
             if run is None:
                 return self._outcome(view)
@@ -191,7 +211,7 @@ class GraphRunner:
             # persisted state is the only source of truth, whether this call or an earlier one
             # got the graph here.
             await self._graph.ainvoke(graph_input, config, durability="sync")
-            view = await self._read(config)
+            view = await self._read(config, managed=managed)
             if any(q.answered or q.id in answers for q in view.questions):
                 raise RuntimeError("The graph did not make progress")
             return self._outcome(view)
@@ -241,10 +261,15 @@ class GraphRunner:
 
     # --- Reading persisted state ---------------------------------------------------------
 
-    async def _read(self, config: dict[str, Any]) -> _View:
+    async def _read(self, config: dict[str, Any], *, managed: bool = False) -> _View:
         saved = await self._checkpointer.aget_tuple(config)
         if saved is None:
             return _View()
+        if not managed:
+            registration = saved.metadata.get("kit_graph_registration")
+            recorded = json.loads(registration)["version"] if registration is not None else None
+            if recorded != self.graph_version:
+                raise GraphVersionHold()
         snapshot = await self._graph.aget_state(config)
         if snapshot.config["configurable"].get("checkpoint_id") != saved.config["configurable"].get(
             "checkpoint_id"
