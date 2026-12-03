@@ -505,8 +505,10 @@ class ExtensionServer:
         os.chmod(self._data_dir, 0o700)
         # Nothing is opened here: SQLiteStore connects on first use, the checkpointer in the lifespan.
         self._store = SQLiteStore(self._data_dir / "tasks.db", clock=clock)
-        self._storage: FileStorage = storage or LocalFileStorage(
-            self._data_dir / "files", public_url=public_url, codec=self._codec, clock=clock
+        self._storage: FileStorage = (
+            storage if storage is not None else LocalFileStorage(
+                self._data_dir / "files", public_url=public_url, codec=self._codec, clock=clock
+            )
         )
         self._files = FileManager(self._codec, self._store, self._storage, clock=clock)
         self._catalog = SkillCatalog.from_directory(skills_dir) if skills_dir is not None else None
