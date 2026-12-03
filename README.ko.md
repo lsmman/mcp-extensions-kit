@@ -66,6 +66,8 @@ uv run python examples/demo_client.py   # 터미널 2
    status: completed | result: {"topic": "MCP", ..., "approved": true}
 ```
 
+스킬 리소스나 다운로드 파일의 크기 또는 해시가 일치하지 않으면 데모 클라이언트는 종료 코드 1을 반환합니다.
+
 ## 사용법
 
 ### 1. 서버 만들기
