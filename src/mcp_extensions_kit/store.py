@@ -169,11 +169,18 @@ class SQLiteStore:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         # Create the file as 0600 so it is never readable by others, and tighten an older file.
         # SQLite gives the -wal and -shm files the mode of the main file.
-        fd = os.open(self._path, os.O_RDWR | os.O_CREAT, 0o600)
+        # An existing file is never opened here: POSIX record locks belong to the process, so
+        # closing any descriptor of the file would drop the locks of this process's other
+        # connections to it.
         try:
-            os.fchmod(fd, 0o600)
-        finally:
-            os.close(fd)
+            fd = os.open(self._path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            os.chmod(self._path, 0o600)
+        else:
+            try:
+                os.fchmod(fd, 0o600)
+            finally:
+                os.close(fd)
         conn = sqlite3.connect(
             self._path,
             timeout=_BUSY_TIMEOUT_SECONDS,
