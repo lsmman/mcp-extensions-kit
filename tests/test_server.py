@@ -3030,6 +3030,36 @@ def test_old_files_are_removed_at_startup_and_periodically(tmp_path, monkeypatch
     assert server_module._FILE_RETENTION == 3 * 3600
 
 
+def test_explicit_empty_storage_is_used_at_startup(tmp_path):
+    from mcp_extensions_kit.state import StateCodec
+    from mcp_extensions_kit.storage import LocalFileStorage
+
+    cleanup_calls = []
+
+    class EmptyStorage(LocalFileStorage):
+        def __len__(self):
+            return 0
+
+        async def delete_older_than(self, cutoff):
+            cleanup_calls.append(cutoff)
+            return 0
+
+    async def main():
+        storage = EmptyStorage(tmp_path / "custom", public_url=BASE, codec=StateCodec(KEYS))
+        custom_data = tmp_path / "explicit"
+        server = ExtensionServer("custom", keys=KEYS, data_dir=custom_data, public_url=BASE, storage=storage)
+        async with serving(server):
+            assert len(cleanup_calls) == 1
+            assert not (custom_data / "files").exists()
+
+        default_data = tmp_path / "default"
+        server = ExtensionServer("default", keys=KEYS, data_dir=default_data, public_url=BASE)
+        async with serving(server):
+            assert (default_data / "files").is_dir()
+
+    anyio.run(main)
+
+
 def test_a_failing_cleanup_logs_only_the_type_and_the_server_keeps_running(tmp_path, monkeypatch, caplog):
     watch_logs(caplog)
     from mcp_extensions_kit.storage import LocalFileStorage
