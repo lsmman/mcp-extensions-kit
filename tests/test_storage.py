@@ -1016,6 +1016,51 @@ def test_head_has_headers_and_no_body(tmp_path):
 DATA10 = bytes(range(10))
 
 
+def test_download_etag_preconditions(tmp_path):
+    async def body(storage, client, clock):
+        await storage.put("k1", DATA10)
+        path = await download_path(storage, "k1")
+        full = await client.get(path)
+        assert full.status_code == 200 and full.content == DATA10
+        etag = full.headers["etag"]
+        weak = f"W/{etag}"
+        cases = [
+            ([("If-Match", '"other"')], 412),
+            ([("If-Match", weak)], 412),
+            ([("If-Match", "*")], 200),
+            ([("If-Match", '"other,tag"'), ("If-Match", f" , {etag}")], 200),
+            ([("If-None-Match", '"other"')], 200),
+            ([("If-None-Match", etag)], 304),
+            ([("If-None-Match", f'"other,tag", {weak}')], 304),
+            ([("If-None-Match", "*")], 304),
+            ([("If-Match", '"other"'), ("If-None-Match", etag)], 412),
+            ([("If-Match", etag), ("If-None-Match", etag)], 304),
+            ([("Range", "bytes=2-3")], 206),
+            ([("Range", "bytes=2-3"), ("If-Match", etag)], 206),
+            ([("Range", "bytes=2-3"), ("If-Match", '"other"')], 412),
+            ([("Range", "bytes=2-3"), ("If-None-Match", etag)], 304),
+            ([("Range", "bytes=50-"), ("If-None-Match", etag)], 304),
+        ]
+        for headers, status in cases:
+            resp = await client.get(path, headers=headers)
+            assert resp.status_code == status, headers
+            if status in (304, 412):
+                assert resp.content == b""
+                assert "content-range" not in resp.headers
+            if status == 304:
+                assert resp.headers["etag"] == etag
+                assert resp.headers["cache-control"] == full.headers["cache-control"]
+                assert "content-length" not in resp.headers
+            if status == 206:
+                assert resp.headers["content-range"] == "bytes 2-3/10"
+                assert resp.content == DATA10[2:4]
+
+        head = await client.head(path, headers={"If-Match": '"other"', "If-None-Match": etag})
+        assert head.status_code == 200 and head.content == b""
+
+    scenario(tmp_path, body)
+
+
 @pytest.mark.parametrize(
     ("header", "content_range", "expected"),
     [
