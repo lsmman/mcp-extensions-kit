@@ -46,6 +46,13 @@ uv run python examples/demo_server.py   # 터미널 1
 uv run python examples/demo_client.py   # 터미널 2
 ```
 
+서버를 실행한 상태에서 `uv run python examples/agent_client.py "MCP"`를 실행해 보세요.
+클라이언트는 서버의 질문(승인을 묻는 초안)을 출력한 뒤 승인 여부를 묻습니다.
+`--decision approve`나 `--decision decline`은 미리 정한 답을 보내는 경로입니다. 질문은 출력되지만 묻지 않고 바로 답을 보냅니다.
+초안과 결정 결과는 JSON으로 출력됩니다. 실패하면 트레이스백 대신 단계(connect, create task, poll, answer, read result)와 안전한 오류 코드를 한 줄로 출력합니다.
+데모 스크립트는 서버 포트로 `DEMO_PORT`(기본값 8765)를 씁니다. `agent_client.py`는 127.0.0.1에만 접속하므로 프록시 설정을 무시합니다(`trust_env=False`).
+데모 서버는 시스템 임시 폴더(`TMPDIR`) 아래에 새 `mcp-kit-demo-*` 폴더를 만들어 데이터를 두며, 이 폴더를 지우지 않습니다.
+
 데모 서버에는 네 기능이 모두 있습니다. 데모 클라이언트는 MCP 요청을 직접 보내고 결과를 출력합니다.
 
 ```text
@@ -66,6 +73,8 @@ uv run python examples/demo_client.py   # 터미널 2
    status: completed | result: {"topic": "MCP", ..., "approved": true}
 ```
 
+스킬 리소스나 다운로드 파일의 크기 또는 해시가 일치하지 않으면 데모 클라이언트는 종료 코드 1을 반환합니다.
+
 ## 사용법
 
 ### 1. 서버 만들기
@@ -81,11 +90,12 @@ server = ExtensionServer(
     keys=[os.urandom(32)],          # 운영 환경에서는 비밀값 저장소에서 읽고 재시작 후에도 유지
     data_dir=Path(".data"),         # Task, 체크포인트, 파일 저장 위치
     public_url="http://127.0.0.1:8000",
-    skills_dir=Path("skills"),      # 선택: 제공할 스킬 폴더
 )
 ```
 
 `keys`는 `requestState`와 파일 주소를 암호화하는 키입니다. 키를 목록에서 빼면 그 키로 만든 상태와 주소를 쓸 수 없습니다. 키를 교체할 때는 새 키를 맨 앞에 넣고 이전 키를 뒤에 남겨 두세요.
+
+스킬을 제공하려면 스킬 디렉터리를 만든 뒤 `skills_dir`로 전달하세요. 위 예제는 빈 디렉터리에서도 시작할 수 있도록 이 선택 설정을 생략합니다.
 
 ### 2. 사용자에게 확인받는 도구 (Elicitation)
 
@@ -171,6 +181,9 @@ Tasks를 지원하는 클라이언트는 `taskId`를 바로 받습니다. 진행
 ### 4. 파일 받고 돌려주기 (File Uploads)
 
 ```python
+import csv
+from io import StringIO
+
 from mcp_extensions_kit import FileSpec, OutputFile
 
 
@@ -182,12 +195,24 @@ from mcp_extensions_kit import FileSpec, OutputFile
 )
 async def summarize_csv(call: ToolCall) -> ToolOutput:
     data = call.files["file"].data          # 크기와 해시를 확인한 파일 내용
-    rows = len(data.splitlines()) - 1
+    source = StringIO(data.decode("utf-8", "replace"), newline="")
+    previous_limit = csv.field_size_limit()
+    csv.field_size_limit(max(previous_limit, len(data)))
+    try:
+        records = csv.reader(source)
+        next(records, None)  # Skip the header if present.
+        rows = sum(1 for _ in records)
+    finally:
+        csv.field_size_limit(previous_limit)
     summary = OutputFile("summary.csv", "text/csv", f"rows,{rows}\n".encode())
     return ToolOutput(f"{rows} rows.", files=[summary])
 ```
 
-첫 호출은 도구를 실행하지 않고 업로드 주소를 반환합니다. 클라이언트는 파일을 올린 뒤 같은 요청을 다시 보냅니다. 라이브러리는 저장된 파일의 크기와 SHA-256을 확인하고 도구를 한 번 실행합니다. 도구가 반환한 파일은 별도 주소에서 받습니다.
+헤더는 행 수에서 빼고, 따옴표로 감싼 필드 안의 줄바꿈은 같은 레코드에 포함합니다.
+업로드 크기가 CSV 필드 크기 제한보다 크면 예제는 파싱하는 동안 제한을 높입니다.
+이 제한은 스레드 간에 공유되므로 다른 스레드에서도 CSV를 파싱한다면 접근을 조율해야 합니다.
+
+비어 있지 않은 파일을 올려야 하면 첫 호출은 `upload_required`와 업로드 주소를 반환하며, 도구는 아직 실행되지 않은 상태입니다. 클라이언트는 파일을 올린 뒤 처음과 같은 인자로 도구를 다시 호출하면서 첫 응답의 `requestState`를 함께 보냅니다. 라이브러리는 저장된 파일의 크기와 SHA-256을 확인하고 도구를 한 번 실행합니다. 전달한 파일이 모두 비어 있으면 도구가 빈 바이트를 받아 첫 호출에 실행됩니다. 도구가 반환한 파일은 별도 주소에서 받습니다.
 
 `accept`는 클라이언트가 알려 준 파일 종류만 확인합니다. 파일 내용은 도구에서 확인해야 합니다.
 
@@ -287,7 +312,7 @@ flowchart TB
 
 ## 테스트
 
-CI에서 테스트 1,461개와 `ruff`를 실행합니다. Linux와 macOS에서 Python 3.11, 3.12, 3.13을 사용합니다. 요청 거부, 동시 요청, 서버 재시작, `SIGKILL`로 종료된 프로세스도 테스트합니다. 데모는 실제 uvicorn 서버에서도 실행해 봤습니다.
+CI에서 Linux와 macOS의 Python 3.11, 3.12, 3.13으로 전체 테스트와 `ruff`를 실행합니다. 이슈 [#103](https://github.com/lsmman/mcp-extensions-kit/issues/103)에는 `3f2b422` 커밋에서 테스트 1,591개를 수집한 기록이 있습니다. 요청 거부, 동시 요청, 서버 재시작, `SIGKILL`로 종료된 프로세스도 테스트합니다. 데모는 실제 uvicorn 서버에서도 실행해 봤습니다.
 
 v0.1을 내기 전에는 코드를 작성하지 않은 에이전트가 보안과 스펙 준수를 검토했습니다. 심각하거나 높은 등급의 문제는 없었습니다. 중간 등급 문제 2건과 스펙 위반을 포함한 낮은 등급 문제 3건을 고쳤고, 나머지는 알려진 한계로 문서에 남겼습니다. 자세한 내용은 [개발 기록](HISTORY.md)에 있습니다.
 
