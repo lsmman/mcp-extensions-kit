@@ -90,11 +90,12 @@ server = ExtensionServer(
     keys=[os.urandom(32)],          # in production, load from a secret store and keep across restarts
     data_dir=Path(".data"),         # where tasks, checkpoints and files are stored
     public_url="http://127.0.0.1:8000",
-    skills_dir=Path("skills"),      # optional: the folder of skills to serve
 )
 ```
 
 `keys` are used to encrypt `requestState` and file URLs. If you remove a key, any state and URLs issued with it stop working. To rotate keys, add the new key at the front of the list and keep the old ones after it.
+
+To serve Skills, create a directory for them and pass it as `skills_dir`. The quick start omits this optional setting so it runs in a fresh directory.
 
 ### 2. Ask the user to confirm (Elicitation)
 
@@ -211,7 +212,7 @@ The count excludes the header and treats a quoted field with embedded line break
 The example temporarily raises the CSV field size limit when the upload exceeds it.
 The limit is shared across threads, so coordinate access if other threads parse CSV.
 
-The first call returns an upload URL and doesn't run the tool. The client uploads the file and sends the same request again. The library checks the stored file's size and SHA-256 hash, then runs the tool once. Clients download returned files from separate URLs.
+If a non-empty file needs uploading, the first call returns `upload_required` with an upload URL, and the tool has not run yet. After uploading, the client calls the same tool with the original arguments and the `requestState` from the first response. The library checks the stored file's size and SHA-256 hash, then runs the tool once. If all submitted files are empty, the tool receives empty bytes and runs on the first call. Clients download returned files from separate URLs.
 
 `accept` checks only the file type the client reports. Your tool still needs to check what's in the file.
 
@@ -313,7 +314,7 @@ Shared types are in [`contracts.py`](src/mcp_extensions_kit/contracts.py). For m
 
 ## Testing
 
-CI runs 1,461 tests and `ruff` on Linux and macOS with Python 3.11, 3.12 and 3.13. The tests cover rejected and concurrent requests, restarts, and processes stopped with `SIGKILL`. We also ran the demo against a real uvicorn server.
+CI runs the test suite and `ruff` on Linux and macOS with Python 3.11, 3.12 and 3.13. Issue [#103](https://github.com/lsmman/mcp-extensions-kit/issues/103) recorded 1,591 tests collected at commit `3f2b422`. The tests cover rejected and concurrent requests, restarts, and processes stopped with `SIGKILL`. We also ran the demo against a real uvicorn server.
 
 Before v0.1, an agent that hadn't worked on the code reviewed its security and how closely it follows the specifications. It found no critical or high-severity problems. We fixed both medium-severity problems and three lower-severity ones, including a specification violation. The remaining findings are documented as known limitations. See the [development history](HISTORY.md) (in Korean).
 
