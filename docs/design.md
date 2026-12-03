@@ -96,6 +96,7 @@ def require_modes(capabilities: JSON, requests: Iterable[JSON]) -> None: ...  # 
 - URL은 HTTPS만 받습니다. 로컬 개발용 주소(`localhost`, `127.0.0.1`, `[::1]`)만 HTTP를 허용하고, 사용자 정보가 든 URL은 거부합니다.
 - 클라이언트의 `elicitation: {}`는 폼만 지원한다는 뜻입니다.
 - 폼의 `accept`에는 스키마에 맞는 `content`가 필요합니다. URL 응답, `decline`, `cancel`에서는 `content`를 버립니다.
+- 폼의 `email` 검증은 일반 로컬 부분과 RFC 5321의 따옴표로 감싼 로컬 부분을 허용합니다. 로컬 부분은 64자까지, 전체 주소는 254자까지이며 도메인은 두 개 이상의 DNS 레이블이어야 합니다.
 - `parse_answer`는 SDK의 `ElicitResult` 객체와 dict를 모두 받습니다.
 
 ### `skills.py`
