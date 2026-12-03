@@ -2714,6 +2714,44 @@ def test_an_older_client_can_list_call_plain_tools_and_read_resources(tmp_path):
     anyio.run(main)
 
 
+def test_an_older_client_gets_a_graph_result_without_non_object_structured_content(tmp_path, caplog):
+    caplog.set_level(logging.DEBUG)
+    marker = "LIST-VALUE-7731"
+
+    def node(state):
+        return {"name": "x"}
+
+    def to_result(output):
+        return {"content": [{"type": "text", "text": "ok"}], "structuredContent": [marker]}
+
+    async def main():
+        server = ExtensionServer("s", keys=KEYS, data_dir=tmp_path / "d", public_url=BASE)
+        builder = StateGraph(GState)
+        builder.add_node("n", node)
+        builder.add_edge(START, "n")
+        builder.add_edge("n", END)
+        server.graph_tool(
+            "g_list",
+            builder,
+            description="d",
+            input_schema={"type": "object"},
+            to_result=to_result,
+            task=False,
+        )
+        async with serving(server) as rpc:
+            old = Legacy(rpc.http)
+            await old.start()
+            reply = await old.call("tools/call", {"name": "g_list", "arguments": {}})
+            assert "result" in reply, reply
+            assert "structuredContent" not in reply["result"] and text(reply["result"]) == "ok"
+            assert (await rpc.ok("g_list"))["structuredContent"] == [marker]
+
+    anyio.run(main)
+    for record in caplog.records:
+        assert marker not in record.getMessage()
+        assert record.exc_info is None or marker not in str(record.exc_info[1])
+
+
 # ---
 
 

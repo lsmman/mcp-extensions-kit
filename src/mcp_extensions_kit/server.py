@@ -980,6 +980,13 @@ class ExtensionServer:
             return text_result("The arguments contain a number that JSON cannot represent.", is_error=True)
         if tool.kind == "graph":
             result = await self._call_graph(tool, info, params, graph_state)
+            # Before 2026-07-28 structuredContent had to be an object, as in _output.
+            if (
+                not _modern(ctx.protocol_version)
+                and isinstance(result, dict)
+                and not isinstance(result.get("structuredContent", {}), dict)
+            ):
+                result = {k: v for k, v in result.items() if k != "structuredContent"}
         else:
             result = await self._call_plain_or_file(tool, info, params, ctx)
         return self._checked(tool.name, result)
