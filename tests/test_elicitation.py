@@ -479,6 +479,36 @@ def test_accept_valid_content_from_mapping_and_sdk_result():
     assert parse_answer(FORM, {"action": "accept", "content": {"name": "Bob"}}).content == {"name": "Bob"}
 
 
+@pytest.mark.parametrize(
+    "mail",
+    [
+        "first.last@example.com",
+        '"first last"@example.com',
+        '"first@last"@example.com',
+        r'"first\"last"@example.com',
+        '"' + "a" * 62 + '"@example.com',
+    ],
+)
+def test_accept_email_local_parts(mail):
+    content = {"name": "Bob", "mail": mail}
+    assert parse_answer(FORM, accept(content)) == ElicitAnswer("accept", content)
+
+
+@pytest.mark.parametrize(
+    "mail",
+    [
+        "first last@example.com",
+        '"first last@example.com',
+        '"first last"@example',
+        '"' + "a" * 63 + '"@example.com',
+        '"first last"@' + ".".join(["a" * 60] * 4),
+    ],
+)
+def test_reject_invalid_email_local_parts_and_domains(mail):
+    error = rejected(accept({"name": "Bob", "mail": mail}))
+    assert mail not in str(error)
+
+
 def test_answer_is_a_deep_copy():
     content = {"name": "Bob", "tags": ["x"]}
     answer = parse_answer(FORM, accept(content))
@@ -510,7 +540,6 @@ def test_whole_content_must_be_a_dict():
         {"name": "toolong"},
         {"name": "Bob", "mail": "not-an-email"},
         {"name": "Bob", "mail": "a@b"},
-        {"name": "Bob", "mail": "a b@example.com"},
         {"name": "Bob", "mail": "a@@example.com"},
         {"name": "Bob", "mail": "a@example.com\n"},
         {"name": "Bob", "mail": ".a@example.com"},
