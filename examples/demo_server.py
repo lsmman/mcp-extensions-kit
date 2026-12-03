@@ -11,8 +11,10 @@ Real servers must load their keys from a secret store and keep them across resta
 
 from __future__ import annotations
 
+import csv
 import os
 import tempfile
+from io import StringIO
 from pathlib import Path
 from typing import TypedDict
 
@@ -59,7 +61,7 @@ async def delete_project(call: ToolCall) -> ToolOutput:
     return ToolOutput(f"Deleted {name}.")
 
 
-# File uploads and downloads: count the lines of a CSV file and return a summary file.
+# File uploads and downloads: count CSV data records and return a summary file.
 @server.tool(
     "summarize_csv",
     description="Count the rows of a CSV file and return a summary file.",
@@ -68,7 +70,16 @@ async def delete_project(call: ToolCall) -> ToolOutput:
 )
 async def summarize_csv(call: ToolCall) -> ToolOutput:
     data = call.files["file"].data
-    rows = max(len(data.decode("utf-8", "replace").splitlines()) - 1, 0)
+    source = StringIO(data.decode("utf-8", "replace"), newline="")
+    # This demo parses CSV only here. The field size limit is shared across threads.
+    previous_limit = csv.field_size_limit()
+    csv.field_size_limit(max(previous_limit, len(data)))
+    try:
+        records = csv.reader(source)
+        next(records, None)  # Skip the header if present.
+        rows = sum(1 for _ in records)
+    finally:
+        csv.field_size_limit(previous_limit)
     summary = f"rows,{rows}\n".encode()
     summary_file = OutputFile("summary.csv", "text/csv", summary)
     return ToolOutput(f"The file has {rows} data rows.", files=[summary_file])
