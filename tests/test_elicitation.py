@@ -490,6 +490,33 @@ def test_answer_is_a_deep_copy():
     assert again.content == {"name": "Bob", "tags": ["x"]}
 
 
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "foo:",
+        "http:",
+        "about:blank",
+        "file:///tmp/report",
+        "https://example.com:8443",
+        "https://example.com:/report",
+        "https://[2001:db8::1]:8443/report",
+        "https://reporter:team@example.com/report",
+        "https://example.com/report:current?q=section:one#page:two",
+    ],
+)
+def test_form_uri_accepts_valid_uris(uri):
+    content = {"name": "Bob", "site": uri}
+    assert parse_answer(FORM, accept(content)).content == content
+
+
+@pytest.mark.parametrize(
+    "uri",
+    ["https://example.com:abc/report", "https://[2001:db8::1]:abc", "https://example.com:+8443"],
+)
+def test_form_uri_rejects_nonnumeric_ports(uri):
+    rejected(accept({"name": "Bob", "site": uri}))
+
+
 def test_whole_content_must_be_a_dict():
     for content in (None, [], "x", 5, [("name", "Bob")]):
         rejected(accept(content))
@@ -519,7 +546,6 @@ def test_whole_content_must_be_a_dict():
         {"name": "Bob", "site": "example.com"},
         {"name": "Bob", "site": "https://exa mple.com"},
         {"name": "Bob", "site": ""},
-        {"name": "Bob", "site": "http:"},
         {"name": "Bob", "day": "2024-02-30"},
         {"name": "Bob", "day": "2024-2-3"},
         {"name": "Bob", "day": "20240203"},
