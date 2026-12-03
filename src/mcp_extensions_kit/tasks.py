@@ -120,7 +120,7 @@ class _RunnerFailed:
 
 @dataclass(slots=True)
 class _Run:
-    """A run that this process is executing."""
+    """A run that this process is claiming or executing."""
 
     scope: anyio.CancelScope = field(default_factory=anyio.CancelScope)
     reason: str | None = None  # why the run was abandoned; set at most once
@@ -277,19 +277,26 @@ class TaskManager:
     async def _start(self, task_id: str) -> bool:
         owner = secrets.token_urlsafe(16)  # unique for every claim
         claimed_at = time.monotonic()  # before the claim, so the deadline is never too late
-        record = await self._store.claim_task(task_id, owner, self._lease_seconds, **self._claim_options)
-        if record is None:
-            return False
-        runner = self._runners.get(record.tool)
-        if runner is None:
-            # Retrying could never help (for example after a redeploy), so fail it once.
-            await self._finish_error(record, owner, _internal_error(), _FAILED_STATUS_MESSAGE)
-            return False
         run = _Run()
-        self._runs[task_id] = run  # takes the slot right away
-        assert self._group is not None
-        self._group.start_soon(self._run_task, record, owner, runner, run, claimed_at)
-        return True
+        # A local cancellation can arrive while the store is returning a successful claim.
+        self._runs[task_id] = run
+        started = False
+        try:
+            record = await self._store.claim_task(task_id, owner, self._lease_seconds, **self._claim_options)
+            if record is None or run.reason is not None:
+                return False
+            runner = self._runners.get(record.tool)
+            if runner is None:
+                # Retrying could never help (for example after a redeploy), so fail it once.
+                await self._finish_error(record, owner, _internal_error(), _FAILED_STATUS_MESSAGE)
+                return False
+            assert self._group is not None
+            self._group.start_soon(self._run_task, record, owner, runner, run, claimed_at)
+            started = True
+            return True
+        finally:
+            if not started:
+                self._runs.pop(task_id, None)
 
     # --- one run ------------------------------------------------------------------------------------
 
