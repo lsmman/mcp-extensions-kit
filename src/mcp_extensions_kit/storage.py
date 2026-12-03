@@ -50,6 +50,10 @@ _MIME = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-
 _TMP_NAME = re.compile(r"[0-9a-f]{32}")
 _DIGITS = re.compile(r"[0-9]{1,20}")
 _RANGE = re.compile(r"bytes=([0-9]{0,20})-([0-9]{0,20})", re.IGNORECASE)
+# RFC 9110 etagc: %x21 / %x23-7E / obs-text.
+_ETAG_CHARS = frozenset(chr(c) for c in (0x21, *range(0x23, 0x7F), *range(0x80, 0x100)))
+# A longer If-Match / If-None-Match list is treated like an invalid one.
+_MAX_ETAG_LIST_CHARS = 8192
 # Claude refuses a target URL of 8,192 bytes or more.
 _MAX_URL_BYTES = 8192
 _CHUNK = 64 * 1024
@@ -293,6 +297,48 @@ def _disposition(name: str) -> str:
 
 class _Unsatisfiable(Exception):
     pass
+
+
+def _etag_list(value: str) -> list[str] | None:
+    """The entity-tags of a comma-separated list (empty items allowed), None if it is invalid.
+
+    One pass over the value, so the work is linear in its length.
+    """
+    tags = []
+    i, n = 0, len(value)
+    while i < n:
+        while i < n and value[i] in " \t":
+            i += 1
+        if i < n and value[i] != ",":
+            start = i
+            if value.startswith("W/", i):
+                i += 2
+            if not value.startswith('"', i):
+                return None
+            end = value.find('"', i + 1)
+            if end < 0 or not _ETAG_CHARS.issuperset(value[i + 1 : end]):
+                return None
+            i = end + 1
+            tags.append(value[start:i])
+            while i < n and value[i] in " \t":
+                i += 1
+        if i < n:
+            if value[i] != ",":
+                return None
+            i += 1
+    return tags
+
+
+def _matches_etag(values: list[str], etag: str, *, weak: bool) -> bool:
+    value = ",".join(values)
+    if len(value) > _MAX_ETAG_LIST_CHARS:
+        return False
+    if value.strip(" \t") == "*":
+        return True
+    tags = _etag_list(value)
+    if tags is None:
+        return False
+    return any((tag.removeprefix("W/") if weak else tag) == etag for tag in tags)
 
 
 def _parse_range(header: str, size: int) -> tuple[int, int] | None:
@@ -542,6 +588,14 @@ class LocalFileStorage:
             if not await to_thread.run_sync(blob.open_and_hash, self._blob_path(key)):
                 return _error(404)
             etag = f'"{blob.sha256}"'
+            # Preconditions apply to GET and HEAD alike (RFC 9110 section 13.2.1).
+            conditional_headers = _FILE_HEADERS | {"ETag": etag}
+            if_match = request.headers.getlist("if-match")
+            if if_match and not _matches_etag(if_match, etag, weak=False):
+                return Response(status_code=412, headers=conditional_headers)
+            if_none_match = request.headers.getlist("if-none-match")
+            if if_none_match and _matches_etag(if_none_match, etag, weak=True):
+                return Response(status_code=304, headers=conditional_headers)
             if request.method == "HEAD":
                 return Response(headers=self._file_headers(mime_type, name, etag, blob.size))
             ranges = request.headers.getlist("range")

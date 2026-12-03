@@ -857,6 +857,52 @@ async def test_cancel_during_a_run_cancels_the_runner_and_stores_nothing_else(db
 
 
 @anyio_test
+async def test_cancel_while_claiming_prevents_first_graph_node(db_path, clock, monkeypatch):
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.graph import END, START, StateGraph
+
+    from mcp_extensions_kit.graph import GraphRunner
+
+    monkeypatch.setattr(tasks, "_MAX_CONCURRENT_RUNS", 1)
+    claimed = anyio.Event()
+    release = anyio.Event()
+    node_calls = []
+
+    async def hold_claim(record):
+        assert record is not None
+        claimed.set()
+        with anyio.fail_after(WAIT):
+            await release.wait()
+
+    async def increment(state):
+        node_calls.append(state["n"])
+        return {"n": state["n"] + 1}
+
+    graph = StateGraph(dict)
+    graph.add_node("increment", increment)
+    graph.add_edge(START, "increment")
+    graph.add_edge("increment", END)
+    runner = GraphRunner(graph, InMemorySaver(), name="job")
+
+    async with open_store(db_path, clock) as store:
+        store.after["claim_task"] = hold_claim
+        manager = make_manager(store, {"job": runner}, clock)
+        async with manager.run():
+            task_id = (await manager.create(call()))["taskId"]
+            with anyio.fail_after(WAIT):
+                await claimed.wait()
+            assert await manager.cancel(task_id, "alice") == ACK
+            assert (await manager.get(task_id, "alice", TASKS_CAPS))["status"] == "cancelled"
+            assert node_calls == []
+
+            release.set()
+            other = (await manager.create(call(arguments={"n": 2})))["taskId"]
+            await wait_status(store, other, "alice", "completed")
+            assert node_calls == [2]
+            assert (await manager.get(task_id, "alice", TASKS_CAPS))["status"] == "cancelled"
+
+
+@anyio_test
 async def test_cancel_racing_completion_keeps_the_cancel(db_path, clock):
     hold = Hold()
     async with open_store(db_path, clock) as store:
