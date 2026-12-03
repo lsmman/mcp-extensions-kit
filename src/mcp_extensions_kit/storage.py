@@ -588,15 +588,16 @@ class LocalFileStorage:
             if not await to_thread.run_sync(blob.open_and_hash, self._blob_path(key)):
                 return _error(404)
             etag = f'"{blob.sha256}"'
-            if request.method == "GET":
-                conditional_headers = _FILE_HEADERS | {"ETag": etag}
-                if_match = request.headers.getlist("if-match")
-                if if_match and not _matches_etag(if_match, etag, weak=False):
-                    return Response(status_code=412, headers=conditional_headers)
-                if_none_match = request.headers.getlist("if-none-match")
-                if if_none_match and _matches_etag(if_none_match, etag, weak=True):
-                    return Response(status_code=304, headers=conditional_headers)
-
+            # Preconditions apply to GET and HEAD alike (RFC 9110 section 13.2.1).
+            conditional_headers = _FILE_HEADERS | {"ETag": etag}
+            if_match = request.headers.getlist("if-match")
+            if if_match and not _matches_etag(if_match, etag, weak=False):
+                return Response(status_code=412, headers=conditional_headers)
+            if_none_match = request.headers.getlist("if-none-match")
+            if if_none_match and _matches_etag(if_none_match, etag, weak=True):
+                return Response(status_code=304, headers=conditional_headers)
+            if request.method == "HEAD":
+                return Response(headers=self._file_headers(mime_type, name, etag, blob.size))
             ranges = request.headers.getlist("range")
             span: tuple[int, int] | None = None
             # If-Range: a validator that is not our exact strong ETag means "send the whole file".
@@ -613,8 +614,6 @@ class LocalFileStorage:
                 status, start, length = 206, span[0], span[1] - span[0] + 1
                 headers = self._file_headers(mime_type, name, etag, length)
                 headers["Content-Range"] = f"bytes {span[0]}-{span[1]}/{blob.size}"
-            if request.method == "HEAD":
-                return Response(status_code=status, headers=headers)
             handed_over = True
             return _BlobResponse(blob, start, length, status, headers)
         finally:

@@ -1,0 +1,6 @@
+{
+  "operations": [
+    {"kind": "create", "service": "sandbox-plus", "credits": 12},
+    {"kind": "remove", "service": "cache-old", "credits": 0}
+  ]
+}

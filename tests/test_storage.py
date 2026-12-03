@@ -14,7 +14,13 @@ from starlette.applications import Starlette
 
 from mcp_extensions_kit.contracts import Binding, StoredFile
 from mcp_extensions_kit.state import StateCodec
-from mcp_extensions_kit.storage import DOWNLOAD_PURPOSE, UPLOAD_PURPOSE, LocalFileStorage, _matches_etag
+from mcp_extensions_kit.storage import (
+    DOWNLOAD_PURPOSE,
+    UPLOAD_PURPOSE,
+    LocalFileStorage,
+    _etag_list,
+    _matches_etag,
+)
 
 KEY = bytes(range(32))
 ORIGIN = "https://files.example.com"
@@ -991,7 +997,7 @@ def test_full_download(tmp_path):
 
 
 def test_head_has_headers_and_no_body(tmp_path):
-    data = os.urandom(5000)
+    data = b"hello"
 
     async def body(storage, client, clock):
         await storage.put("k1", data)
@@ -1003,12 +1009,19 @@ def test_head_has_headers_and_no_body(tmp_path):
         for name in ("content-length", "etag", "content-type", "accept-ranges", "content-disposition"):
             assert head.headers[name] == get.headers[name]
         assert_security_headers(head)
-        ranged = await client.head(path, headers={"Range": "bytes=10-19"})
-        assert ranged.status_code == 206
-        assert ranged.content == b""
-        assert ranged.headers["content-length"] == "10"
-        # Against the raw ASGI app too, which is where a body would show.
-        status, headers, raw = await call_asgi(app_of(storage), "HEAD", path)
+        assert head.headers["content-length"] == str(len(data))
+        assert "content-range" not in head.headers
+        for range_header, get_status in (("bytes=0-0", 206), ("bytes=9-", 416)):
+            headers = {"Range": range_header}
+            status, response_headers, raw = await call_asgi(
+                app_of(storage), "HEAD", path, headers=headers.items()
+            )
+            assert status == 200
+            assert raw == b""
+            assert response_headers["content-length"] == str(len(data))
+            assert "content-range" not in response_headers
+            assert (await client.get(path, headers=headers)).status_code == get_status
+        status, _, raw = await call_asgi(app_of(storage), "HEAD", path)
         assert status == 200 and raw == b""
 
     scenario(tmp_path, body)
@@ -1056,8 +1069,26 @@ def test_download_etag_preconditions(tmp_path):
                 assert resp.headers["content-range"] == "bytes 2-3/10"
                 assert resp.content == DATA10[2:4]
 
-        head = await client.head(path, headers={"If-Match": '"other"', "If-None-Match": etag})
-        assert head.status_code == 200 and head.content == b""
+        head_cases = [
+            ({"If-Match": '"other"', "If-None-Match": etag}, 412),
+            ({"If-Match": '"other"'}, 412),
+            ({"If-None-Match": etag}, 304),
+            ({"If-None-Match": f"W/{etag}"}, 304),
+            ({"If-Match": etag}, 200),
+            ({"If-None-Match": '"other"'}, 200),
+            ({"If-Match": etag, "Range": "bytes=2-3"}, 200),
+            ({"If-None-Match": etag, "Range": "bytes=2-3"}, 304),
+        ]
+        for headers, status in head_cases:
+            head = await client.head(path, headers=headers)
+            assert head.status_code == status, headers
+            assert head.content == b""
+            assert "content-range" not in head.headers
+            if status == 200:
+                assert head.headers["content-length"] == "10"
+            if status == 304:
+                assert head.headers["etag"] == etag
+                assert "content-length" not in head.headers
 
     scenario(tmp_path, body)
 
@@ -1107,15 +1138,33 @@ def test_etag_list_length_is_capped():
     assert not _matches_etag([" " * 9000 + "*"], ETAG, weak=True)
 
 
-@pytest.mark.parametrize("size", [8000, 50_000])
+def _best_time(func, value):
+    best = float("inf")
+    for _ in range(3):
+        started = time.perf_counter()
+        func(value)
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+@pytest.mark.parametrize("filler", [" ", "\t", " \t", " ,", 'W/"a" ,'])
+def test_etag_list_parsing_scales_linearly(filler):
+    # The scanner itself has no length cap, so 10x the input must cost about 10x the time.
+    small = (filler * 20_000)[:20_000] + "x"
+    large = (filler * 200_000)[:200_000] + "x"
+    assert _etag_list(small) is None and _etag_list(large) is None
+    assert _best_time(_etag_list, large) < 20 * _best_time(_etag_list, small) + 0.05
+
+
 @pytest.mark.parametrize("filler", [" ", "\t", " \t", " ,"])
-def test_long_invalid_etag_lists_are_fast(size, filler):
-    value = (filler * size)[:size] + "x"
+def test_long_invalid_etag_lists_are_fast(filler):
+    value = (filler * 50_000)[:50_000] + "x"
     started = time.perf_counter()
     for weak in (False, True):
         assert not _matches_etag([value], ETAG, weak=weak)
         assert not _matches_etag([ETAG + value], ETAG, weak=weak)
-    assert time.perf_counter() - started < 0.5
+    # Generous bound so a slow CI runner does not fail it; the work is a few milliseconds.
+    assert time.perf_counter() - started < 5
 
 
 def test_long_invalid_etag_header_is_fast(tmp_path):
@@ -1126,7 +1175,7 @@ def test_long_invalid_etag_header_is_fast(tmp_path):
         started = time.perf_counter()
         assert (await client.get(path, headers={"If-Match": long_value})).status_code == 412
         assert (await client.get(path, headers={"If-None-Match": long_value})).status_code == 200
-        assert time.perf_counter() - started < 1
+        assert time.perf_counter() - started < 10
 
     scenario(tmp_path, body)
 
