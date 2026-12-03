@@ -2724,27 +2724,37 @@ def test_an_older_client_gets_a_graph_result_without_non_object_structured_conte
     def to_result(output):
         return {"content": [{"type": "text", "text": "ok"}], "structuredContent": [marker]}
 
+    def to_object_result(output):
+        return {"content": [{"type": "text", "text": "ok"}], "structuredContent": {"n": 1}}
+
     async def main():
         server = ExtensionServer("s", keys=KEYS, data_dir=tmp_path / "d", public_url=BASE)
         builder = StateGraph(GState)
         builder.add_node("n", node)
         builder.add_edge(START, "n")
         builder.add_edge("n", END)
-        server.graph_tool(
-            "g_list",
-            builder,
-            description="d",
-            input_schema={"type": "object"},
-            to_result=to_result,
-            task=False,
-        )
+        for name, make_result in (("g_list", to_result), ("g_obj", to_object_result)):
+            server.graph_tool(
+                name,
+                builder,
+                description="d",
+                input_schema={"type": "object"},
+                to_result=make_result,
+                task=False,
+            )
         async with serving(server) as rpc:
             old = Legacy(rpc.http)
             await old.start()
             reply = await old.call("tools/call", {"name": "g_list", "arguments": {}})
             assert "result" in reply, reply
             assert "structuredContent" not in reply["result"] and text(reply["result"]) == "ok"
-            assert (await rpc.ok("g_list"))["structuredContent"] == [marker]
+            modern = await rpc.ok("g_list")
+            assert modern["structuredContent"] == [marker] and text(modern) == "ok"
+            # An object is valid on both versions, so both keep it.
+            reply = await old.call("tools/call", {"name": "g_obj", "arguments": {}})
+            assert reply["result"]["structuredContent"] == {"n": 1} and text(reply["result"]) == "ok"
+            modern = await rpc.ok("g_obj")
+            assert modern["structuredContent"] == {"n": 1} and text(modern) == "ok"
 
     anyio.run(main)
     for record in caplog.records:
