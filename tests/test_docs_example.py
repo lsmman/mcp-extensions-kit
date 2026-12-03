@@ -17,6 +17,7 @@ from typing import Literal
 
 import anyio
 import httpx
+import httpx2
 import pytest
 from mcp import ClientSession, types
 from mcp.client.extension import ResultClaim
@@ -110,7 +111,7 @@ async def ready(port, child):
             try:
                 async with session(port):
                     return
-            except* httpx.ConnectError:
+            except* httpx2.ConnectError:
                 pass
             await anyio.sleep(POLL)
 
