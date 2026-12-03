@@ -49,7 +49,8 @@ def sha256(data: bytes) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
 
 
-def main() -> None:
+def main() -> int:
+    exit_status = 0
     with httpx.Client(base_url=BASE, timeout=30) as http:
         print("== discover:", sorted(rpc(http, "server/discover")["capabilities"]["extensions"]))
 
@@ -60,6 +61,8 @@ def main() -> None:
             data = content["text"].encode() if "text" in content else base64.b64decode(content["blob"])
             ok = len(data) == item["size"] and "sha256:" + hashlib.sha256(data).hexdigest() == item["digest"]
             print(f"   {item['uri']}  size and digest match: {ok}")
+            if not ok:
+                exit_status = 1
 
         print("\n== Elicitation")
         first = call(http, "delete_project", {"name": "alpha"})
@@ -85,8 +88,10 @@ def main() -> None:
         print("   result:", done["content"][0]["text"])
         download = done["_meta"]["io.modelcontextprotocol/files"]["downloads"][0]
         data = httpx.get(download["url"]).content
-        print("   download matches size and digest:", len(data) == download["size"]
-              and sha256(data) == download["digest"]["value"])
+        ok = len(data) == download["size"] and sha256(data) == download["digest"]["value"]
+        print("   download matches size and digest:", ok)
+        if not ok:
+            exit_status = 1
 
         print("\n== Tasks with LangGraph")
         task = call(http, "plan_article", {"topic": "MCP"})
@@ -101,7 +106,8 @@ def main() -> None:
         while (state := rpc(http, "tasks/get", {"taskId": task_id}, name=task_id))["status"] == "working":
             time.sleep(0.2)
         print("   status:", state["status"], "| result:", json.dumps(state["result"]["structuredContent"]))
+    return exit_status
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

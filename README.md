@@ -46,6 +46,13 @@ uv run python examples/demo_server.py   # terminal 1
 uv run python examples/demo_client.py   # terminal 2
 ```
 
+With the server running, try `uv run python examples/agent_client.py "MCP"`.
+The client prints the server's question (the outline it asks about) and asks you to approve it.
+`--decision approve` or `--decision decline` is a scripted path: the question is still printed, but the answer is sent without asking.
+The outline and the decision are printed as JSON. A failure prints one line with the stage (connect, create task, poll, answer, read result) and a safe error code, not a traceback.
+The demo scripts use `DEMO_PORT` (default 8765) for the server port. `agent_client.py` ignores proxy settings (`trust_env=False`) because it only talks to 127.0.0.1.
+The demo server keeps its data in a new `mcp-kit-demo-*` folder under the system temporary folder (`TMPDIR`) and does not delete it.
+
 The demo server uses all four features. The demo client sends plain MCP requests and prints what comes back:
 
 ```text
@@ -65,6 +72,8 @@ The demo server uses all four features. The demo client sends plain MCP requests
    status: input_required | Publish this outline? ...
    status: completed | result: {"topic": "MCP", ..., "approved": true}
 ```
+
+The demo client exits with status 1 if a skill resource or download fails its size or digest check.
 
 ## Usage
 
@@ -172,6 +181,9 @@ Before you first add `graph_version` or deploy an incompatible change, finish or
 ### 4. Receive and return files (File Uploads)
 
 ```python
+import csv
+from io import StringIO
+
 from mcp_extensions_kit import FileSpec, OutputFile
 
 
@@ -183,12 +195,24 @@ from mcp_extensions_kit import FileSpec, OutputFile
 )
 async def summarize_csv(call: ToolCall) -> ToolOutput:
     data = call.files["file"].data          # contents whose size and hash have been checked
-    rows = len(data.splitlines()) - 1
+    source = StringIO(data.decode("utf-8", "replace"), newline="")
+    previous_limit = csv.field_size_limit()
+    csv.field_size_limit(max(previous_limit, len(data)))
+    try:
+        records = csv.reader(source)
+        next(records, None)  # Skip the header if present.
+        rows = sum(1 for _ in records)
+    finally:
+        csv.field_size_limit(previous_limit)
     summary = OutputFile("summary.csv", "text/csv", f"rows,{rows}\n".encode())
     return ToolOutput(f"{rows} rows.", files=[summary])
 ```
 
-If a non-empty file needs uploading, the first call returns `upload_required` with an upload URL and the tool waits. After uploading, the client calls the same tool with the original arguments and the `requestState` from the first response. The library checks the stored file's size and SHA-256 hash, then runs the tool once. If all submitted files are empty, the tool receives empty bytes and runs on the first call. Clients download returned files from separate URLs.
+The count excludes the header and treats a quoted field with embedded line breaks as part of one record.
+The example temporarily raises the CSV field size limit when the upload exceeds it.
+The limit is shared across threads, so coordinate access if other threads parse CSV.
+
+If a non-empty file needs uploading, the first call returns `upload_required` with an upload URL, and the tool has not run yet. After uploading, the client calls the same tool with the original arguments and the `requestState` from the first response. The library checks the stored file's size and SHA-256 hash, then runs the tool once. If all submitted files are empty, the tool receives empty bytes and runs on the first call. Clients download returned files from separate URLs.
 
 `accept` checks only the file type the client reports. Your tool still needs to check what's in the file.
 

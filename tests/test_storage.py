@@ -990,7 +990,7 @@ def test_full_download(tmp_path):
 
 
 def test_head_has_headers_and_no_body(tmp_path):
-    data = os.urandom(5000)
+    data = b"hello"
 
     async def body(storage, client, clock):
         await storage.put("k1", data)
@@ -1002,12 +1002,19 @@ def test_head_has_headers_and_no_body(tmp_path):
         for name in ("content-length", "etag", "content-type", "accept-ranges", "content-disposition"):
             assert head.headers[name] == get.headers[name]
         assert_security_headers(head)
-        ranged = await client.head(path, headers={"Range": "bytes=10-19"})
-        assert ranged.status_code == 206
-        assert ranged.content == b""
-        assert ranged.headers["content-length"] == "10"
-        # Against the raw ASGI app too, which is where a body would show.
-        status, headers, raw = await call_asgi(app_of(storage), "HEAD", path)
+        assert head.headers["content-length"] == str(len(data))
+        assert "content-range" not in head.headers
+        for range_header, get_status in (("bytes=0-0", 206), ("bytes=9-", 416)):
+            headers = {"Range": range_header}
+            status, response_headers, raw = await call_asgi(
+                app_of(storage), "HEAD", path, headers=headers.items()
+            )
+            assert status == 200
+            assert raw == b""
+            assert response_headers["content-length"] == str(len(data))
+            assert "content-range" not in response_headers
+            assert (await client.get(path, headers=headers)).status_code == get_status
+        status, _, raw = await call_asgi(app_of(storage), "HEAD", path)
         assert status == 200 and raw == b""
 
     scenario(tmp_path, body)

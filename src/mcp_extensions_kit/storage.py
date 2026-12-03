@@ -542,6 +542,8 @@ class LocalFileStorage:
             if not await to_thread.run_sync(blob.open_and_hash, self._blob_path(key)):
                 return _error(404)
             etag = f'"{blob.sha256}"'
+            if request.method == "HEAD":
+                return Response(headers=self._file_headers(mime_type, name, etag, blob.size))
             ranges = request.headers.getlist("range")
             span: tuple[int, int] | None = None
             # If-Range: a validator that is not our exact strong ETag means "send the whole file".
@@ -558,8 +560,6 @@ class LocalFileStorage:
                 status, start, length = 206, span[0], span[1] - span[0] + 1
                 headers = self._file_headers(mime_type, name, etag, length)
                 headers["Content-Range"] = f"bytes {span[0]}-{span[1]}/{blob.size}"
-            if request.method == "HEAD":
-                return Response(status_code=status, headers=headers)
             handed_over = True
             return _BlobResponse(blob, start, length, status, headers)
         finally:
