@@ -188,7 +188,7 @@ async def summarize_csv(call: ToolCall) -> ToolOutput:
     return ToolOutput(f"{rows} rows.", files=[summary])
 ```
 
-If a non-empty file needs uploading, the first call returns `upload_required` with an upload URL and the tool waits. The client uploads the file and sends the same request again. The library checks the stored file's size and SHA-256 hash, then runs the tool once. If all submitted files are empty, the tool receives empty bytes and runs on the first call. Clients download returned files from separate URLs.
+If a non-empty file needs uploading, the first call returns `upload_required` with an upload URL and the tool waits. After uploading, the client calls the same tool with the original arguments and the `requestState` from the first response. The library checks the stored file's size and SHA-256 hash, then runs the tool once. If all submitted files are empty, the tool receives empty bytes and runs on the first call. Clients download returned files from separate URLs.
 
 `accept` checks only the file type the client reports. Your tool still needs to check what's in the file.
 
