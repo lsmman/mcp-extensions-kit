@@ -92,6 +92,7 @@ def require_modes(capabilities: JSON, requests: Iterable[JSON]) -> None: ...  # 
 ```
 
 - 폼 스키마는 스펙에서 허용하는 평평한 형식만 받습니다. 비밀번호, API 키, 토큰, 결제 인증정보로 보이는 필드는 거부합니다. 이름으로 찾는 보조 장치이므로 모든 비밀값을 막지는 못합니다.
+- 폼의 `uri` 문자열에는 스킴이 필요합니다. [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986.html#section-3)에 따라 빈 경로와 빈 포트를 허용하며, 포트에 값이 있으면 ASCII 숫자로만 이루어져야 합니다.
 - URL은 HTTPS만 받습니다. 로컬 개발용 주소(`localhost`, `127.0.0.1`, `[::1]`)만 HTTP를 허용하고, 사용자 정보가 든 URL은 거부합니다.
 - 클라이언트의 `elicitation: {}`는 폼만 지원한다는 뜻입니다.
 - 폼의 `accept`에는 스키마에 맞는 `content`가 필요합니다. URL 응답, `decline`, `cancel`에서는 `content`를 버립니다.
