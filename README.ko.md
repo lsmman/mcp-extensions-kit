@@ -46,8 +46,12 @@ uv run python examples/demo_server.py   # 터미널 1
 uv run python examples/demo_client.py   # 터미널 2
 ```
 
-서버를 실행한 상태에서 `uv run python examples/agent_client.py "MCP" --decision approve`로 초안을 승인할 수 있습니다.
-거절하려면 `--decision decline`을 사용합니다. 두 명령 모두 초안과 결정 결과를 출력합니다.
+서버를 실행한 상태에서 `uv run python examples/agent_client.py "MCP"`를 실행해 보세요.
+클라이언트는 서버의 질문(승인을 묻는 초안)을 출력한 뒤 승인 여부를 묻습니다.
+`--decision approve`나 `--decision decline`은 미리 정한 답을 보내는 경로입니다. 질문은 출력되지만 묻지 않고 바로 답을 보냅니다.
+초안과 결정 결과는 JSON으로 출력됩니다. 실패하면 트레이스백 대신 단계(connect, create task, poll, answer, read result)와 안전한 오류 코드를 한 줄로 출력합니다.
+데모 스크립트는 서버 포트로 `DEMO_PORT`(기본값 8765)를 씁니다. `agent_client.py`는 127.0.0.1에만 접속하므로 프록시 설정을 무시합니다(`trust_env=False`).
+데모 서버는 시스템 임시 폴더(`TMPDIR`) 아래에 새 `mcp-kit-demo-*` 폴더를 만들어 데이터를 두며, 이 폴더를 지우지 않습니다.
 
 데모 서버에는 네 기능이 모두 있습니다. 데모 클라이언트는 MCP 요청을 직접 보내고 결과를 출력합니다.
 
