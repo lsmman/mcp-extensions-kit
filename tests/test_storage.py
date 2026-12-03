@@ -3,6 +3,7 @@ import errno
 import hashlib
 import os
 import re
+import time
 from urllib.parse import unquote, urlsplit
 
 import anyio
@@ -13,7 +14,7 @@ from starlette.applications import Starlette
 
 from mcp_extensions_kit.contracts import Binding, StoredFile
 from mcp_extensions_kit.state import StateCodec
-from mcp_extensions_kit.storage import DOWNLOAD_PURPOSE, UPLOAD_PURPOSE, LocalFileStorage
+from mcp_extensions_kit.storage import DOWNLOAD_PURPOSE, UPLOAD_PURPOSE, LocalFileStorage, _matches_etag
 
 KEY = bytes(range(32))
 ORIGIN = "https://files.example.com"
@@ -1057,6 +1058,75 @@ def test_download_etag_preconditions(tmp_path):
 
         head = await client.head(path, headers={"If-Match": '"other"', "If-None-Match": etag})
         assert head.status_code == 200 and head.content == b""
+
+    scenario(tmp_path, body)
+
+
+ETAG = '"abc"'
+
+
+@pytest.mark.parametrize(
+    ("values", "strong", "weak"),
+    [
+        (['"abc"'], True, True),
+        (['W/"abc"'], False, True),
+        (['"x", "abc"'], True, True),
+        (['"x","abc"'], True, True),
+        ([' \t"x" \t, \tW/"abc"\t '], False, True),
+        (['"x"', '"abc"'], True, True),
+        (['"a,b"', '"abc"'], True, True),
+        ([', ,"abc",,'], True, True),
+        (['""', '"abc"'], True, True),
+        (['"x"'], False, False),
+        ([""], False, False),
+        (["*"], True, True),
+        ([" * "], True, True),
+        (['"abc", *'], False, False),
+        (["abc"], False, False),
+        (['"abc'], False, False),
+        (['"abc" x'], False, False),
+        (['"abc""x"'], False, False),
+        (['w/"abc"'], False, False),
+        (['W/ "abc"'], False, False),
+        (['"abc", "a b"'], False, False),
+        (['"abc", "a\x7fb"'], False, False),
+        (['"abc", "a\\"b"'], False, False),
+        (['"abc", x'], False, False),
+        (['"\x80\xff"', '"abc"'], True, True),
+    ],
+)
+def test_etag_list_parsing(values, strong, weak):
+    assert _matches_etag(values, ETAG, weak=False) is strong
+    assert _matches_etag(values, ETAG, weak=True) is weak
+
+
+def test_etag_list_length_is_capped():
+    filler = " ," * 4000
+    assert _matches_etag([filler + ETAG], ETAG, weak=False)
+    assert not _matches_etag([filler * 2 + ETAG], ETAG, weak=False)
+    assert not _matches_etag([" " * 9000 + "*"], ETAG, weak=True)
+
+
+@pytest.mark.parametrize("size", [8000, 50_000])
+@pytest.mark.parametrize("filler", [" ", "\t", " \t", " ,"])
+def test_long_invalid_etag_lists_are_fast(size, filler):
+    value = (filler * size)[:size] + "x"
+    started = time.perf_counter()
+    for weak in (False, True):
+        assert not _matches_etag([value], ETAG, weak=weak)
+        assert not _matches_etag([ETAG + value], ETAG, weak=weak)
+    assert time.perf_counter() - started < 0.5
+
+
+def test_long_invalid_etag_header_is_fast(tmp_path):
+    async def body(storage, client, clock):
+        await storage.put("k1", DATA10)
+        path = await download_path(storage, "k1")
+        long_value = " " * 50_000 + "x"
+        started = time.perf_counter()
+        assert (await client.get(path, headers={"If-Match": long_value})).status_code == 412
+        assert (await client.get(path, headers={"If-None-Match": long_value})).status_code == 200
+        assert time.perf_counter() - started < 1
 
     scenario(tmp_path, body)
 

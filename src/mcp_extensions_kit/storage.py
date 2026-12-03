@@ -50,7 +50,10 @@ _MIME = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-
 _TMP_NAME = re.compile(r"[0-9a-f]{32}")
 _DIGITS = re.compile(r"[0-9]{1,20}")
 _RANGE = re.compile(r"bytes=([0-9]{0,20})-([0-9]{0,20})", re.IGNORECASE)
-_ETAG_LIST_ITEM = re.compile(r'[ \t]*((?:W/)?"[\x21\x23-\x7e\x80-\xff]*")?[ \t]*(?:,|\Z)')
+# RFC 9110 etagc: %x21 / %x23-7E / obs-text.
+_ETAG_CHARS = frozenset(chr(c) for c in (0x21, *range(0x23, 0x7F), *range(0x80, 0x100)))
+# A longer If-Match / If-None-Match list is treated like an invalid one.
+_MAX_ETAG_LIST_CHARS = 8192
 # Claude refuses a target URL of 8,192 bytes or more.
 _MAX_URL_BYTES = 8192
 _CHUNK = 64 * 1024
@@ -296,21 +299,46 @@ class _Unsatisfiable(Exception):
     pass
 
 
+def _etag_list(value: str) -> list[str] | None:
+    """The entity-tags of a comma-separated list (empty items allowed), None if it is invalid.
+
+    One pass over the value, so the work is linear in its length.
+    """
+    tags = []
+    i, n = 0, len(value)
+    while i < n:
+        while i < n and value[i] in " \t":
+            i += 1
+        if i < n and value[i] != ",":
+            start = i
+            if value.startswith("W/", i):
+                i += 2
+            if not value.startswith('"', i):
+                return None
+            end = value.find('"', i + 1)
+            if end < 0 or not _ETAG_CHARS.issuperset(value[i + 1 : end]):
+                return None
+            i = end + 1
+            tags.append(value[start:i])
+            while i < n and value[i] in " \t":
+                i += 1
+        if i < n:
+            if value[i] != ",":
+                return None
+            i += 1
+    return tags
+
+
 def _matches_etag(values: list[str], etag: str, *, weak: bool) -> bool:
     value = ",".join(values)
+    if len(value) > _MAX_ETAG_LIST_CHARS:
+        return False
     if value.strip(" \t") == "*":
         return True
-    matched = False
-    offset = 0
-    while offset < len(value):
-        item = _ETAG_LIST_ITEM.match(value, offset)
-        if item is None:
-            return False
-        tag = item[1]
-        if tag is not None:
-            matched |= (tag.removeprefix("W/") if weak else tag) == etag
-        offset = item.end()
-    return matched
+    tags = _etag_list(value)
+    if tags is None:
+        return False
+    return any((tag.removeprefix("W/") if weak else tag) == etag for tag in tags)
 
 
 def _parse_range(header: str, size: int) -> tuple[int, int] | None:
