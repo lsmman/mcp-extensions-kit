@@ -13,7 +13,7 @@ Connect an MCP client that supports Skills, Files, Tasks, and form elicitation t
 
 1. Find `review-infra-change` in the Skills list, read its `SKILL.md` resource, and compare its size and SHA-256 with the listing.
 2. Upload [the example plan](fixtures/change-plan.json) as `application/json` to `import_plan`. Upon `upload_required`, use the returned URL and headers to PUT the file and repeat the call with the returned `requestState`. The completed response contains a `plan_id` and both planned operations.
-3. Call `apply_plan` with the `plan_id`. Use the Task ID to retrieve each pending form. Review the model summary and submit `{"approve_cost": true}` with action `accept` to approve 12 credits per month.
+3. Call `apply_plan` with the `plan_id`. Use the Task ID to retrieve each pending form. The cost form shows the model summary and both service names from the stored plan. Review them and submit `{"approve_cost": true}` with action `accept` to approve 12 credits per month.
 4. Type `cache-old` in the next form using `{"service_name": "cache-old"}`. The task offers one retry for an incorrect name. A second mismatch returns `name_mismatch`. Declining either form or cancelling the task at the name prompt leaves the original service in place.
 5. After both approvals, the completed task returns a `receipt_id`. Call `export_receipt`, download `receipt.csv`, and compare the bytes and SHA-256 with the download metadata.
 

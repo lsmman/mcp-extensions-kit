@@ -285,7 +285,9 @@ async def _reach_service_question(client, plan_id):
     task = await client.call_tool("apply_plan", {"plan_id": plan_id}, allow_claimed=True)
     assert isinstance(task, TaskStarted) and task.status == "working"
     key, message = await _question(client, task.task_id)
-    assert "Create sandbox-plus for 12 credits per month. Remove cache-old." in message
+    summary = "Create sandbox-plus for 12 credits per month. Remove cache-old."
+    assert summary in message
+    assert "cache-old" in message.replace(summary, "")
     assert "sandbox-plus를 월 12크레딧에 만들까요?" in message
     await _answer(client, task.task_id, key, "accept", {"approve_cost": True})
     service_key, message = await _question(client, task.task_id, key)

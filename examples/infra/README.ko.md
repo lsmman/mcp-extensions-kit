@@ -13,7 +13,7 @@ Skills, Files, Tasks, 폼 질문을 지원하는 MCP 클라이언트를 `http://
 
 1. Skills 목록에서 `review-infra-change`를 찾아 `SKILL.md` 리소스를 읽고, 크기와 SHA-256을 목록의 값과 대조하세요.
 2. [예제 계획](fixtures/change-plan.json)을 `application/json` 파일로 `import_plan`에 전달하세요. `upload_required` 응답의 주소와 헤더로 파일을 PUT한 뒤, 받은 `requestState`를 넣어 다시 호출하세요. 완료 응답에서 `plan_id`와 두 작업의 내용을 확인하세요.
-3. `plan_id`로 `apply_plan`을 호출하세요. Task ID로 조회하여 대기 중인 폼을 읽으세요. 모델 요약을 확인한 뒤 월 12크레딧에 동의하면 `accept`와 함께 `{"approve_cost": true}`를 보내세요.
+3. `plan_id`로 `apply_plan`을 호출하세요. Task ID로 조회하여 대기 중인 폼을 읽으세요. 비용 확인 폼에는 모델 요약과 저장된 계획의 생성·제거 대상 이름이 표시됩니다. 내용을 확인한 뒤 월 12크레딧에 동의하면 `accept`와 함께 `{"approve_cost": true}`를 보내세요.
 4. 다음 폼에서 `{"service_name": "cache-old"}`를 입력하세요. 이름이 다르면 한 번 더 입력할 수 있습니다. 두 번 틀리면 `name_mismatch`가 반환됩니다. 어느 폼에서든 거절하거나 이름 질문에서 작업을 취소하면 원래 서비스가 유지됩니다.
 5. 두 확인을 마치면 완료된 작업에서 `receipt_id`를 반환합니다. `export_receipt`를 호출하여 `receipt.csv`를 받고, 파일의 크기와 SHA-256을 다운로드 정보와 대조하세요.
 

@@ -102,7 +102,8 @@ def create_server(
     def approve_cost(state: InfraState) -> dict:
         create = state["create"]
         message = (
-            f"{state['messages'][-1].text}\n{create['service']}를 월 {create['credits']}크레딧에 만들까요?"
+            f"{state['messages'][-1].text}\n제거할 서비스: {state['remove']['service']}\n"
+            f"{create['service']}를 월 {create['credits']}크레딧에 만들까요?"
         )
         answer = ask_user(FormRequest(message, _object_schema("approve_cost", "boolean")))
         approved = (
