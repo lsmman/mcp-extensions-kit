@@ -73,6 +73,8 @@ The demo server uses all four features. The demo client sends plain MCP requests
    status: completed | result: {"topic": "MCP", ..., "approved": true}
 ```
 
+The demo client exits with status 1 if a skill resource or download fails its size or digest check.
+
 ## Usage
 
 ### 1. Create a server
@@ -171,9 +173,16 @@ The node that asked a question runs again from the top, and the answer counts on
 
 If the server stops, it resumes the task after restarting. Finished nodes don't run again, but **a node that was still running might**. If a node sends email, charges a card or changes another system, make sure it's safe to run twice.
 
+For a graph that may change between deployments, pass a non-empty version such as `graph_version="article-v1"` to `graph_tool`. Change it whenever an unfinished run would need different code, including changes inside a subgraph. An unfinished run resumes only when its recorded version exactly matches the registration. Adding or removing a version also holds the run. A held Task keeps its status and compatible Tasks can run. An in-request retry returns a retryable version error before checking the new input schema and leaves the same `requestState` usable. Restore the original registration and retry before expiry. Direct runs rebuild their results only with the same registered version (including no version), while completed Tasks return their stored results under any version. Runs started and resumed without a version keep the existing behavior. Use Unicode text encodable in UTF-8. Versions are compared without normalization.
+
+Before you first add `graph_version` or deploy an incompatible change, finish or cancel the runs in progress under the original registration. This check does not recover runs from restored backups, handle a crash between the last graph step and saving the result, or cover custom delegation outside the documented runner path. [LangGraph deployment guidance](https://docs.langchain.com/oss/python/langgraph/backward-compatibility)
+
 ### 4. Receive and return files (File Uploads)
 
 ```python
+import csv
+from io import StringIO
+
 from mcp_extensions_kit import FileSpec, OutputFile
 
 
@@ -185,10 +194,22 @@ from mcp_extensions_kit import FileSpec, OutputFile
 )
 async def summarize_csv(call: ToolCall) -> ToolOutput:
     data = call.files["file"].data          # contents whose size and hash have been checked
-    rows = len(data.splitlines()) - 1
+    source = StringIO(data.decode("utf-8", "replace"), newline="")
+    previous_limit = csv.field_size_limit()
+    csv.field_size_limit(max(previous_limit, len(data)))
+    try:
+        records = csv.reader(source)
+        next(records, None)  # Skip the header if present.
+        rows = sum(1 for _ in records)
+    finally:
+        csv.field_size_limit(previous_limit)
     summary = OutputFile("summary.csv", "text/csv", f"rows,{rows}\n".encode())
     return ToolOutput(f"{rows} rows.", files=[summary])
 ```
+
+The count excludes the header and treats a quoted field with embedded line breaks as part of one record.
+The example temporarily raises the CSV field size limit when the upload exceeds it.
+The limit is shared across threads, so coordinate access if other threads parse CSV.
 
 The first call returns an upload URL and doesn't run the tool. The client uploads the file and sends the same request again. The library checks the stored file's size and SHA-256 hash, then runs the tool once. Clients download returned files from separate URLs.
 

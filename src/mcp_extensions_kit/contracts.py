@@ -24,6 +24,7 @@ INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 HEADER_MISMATCH = -32020
 MISSING_CAPABILITY = -32021
+GRAPH_VERSION_HOLD = "Incompatible graph version. Restore the original registration and retry."
 
 JSON = dict[str, Any]
 TaskStatus = Literal["working", "input_required", "completed", "failed", "cancelled"]
@@ -62,6 +63,15 @@ def arguments_digest(arguments: Any) -> str:
 
 def invalid_params(message: str) -> MCPError:
     return MCPError(INVALID_PARAMS, message)
+
+
+class GraphVersionHold(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__(GRAPH_VERSION_HOLD)
+
+
+def graph_version_error(*, removed: bool = False) -> MCPError:
+    return MCPError(INVALID_PARAMS if removed else -32000, GRAPH_VERSION_HOLD, data={"retryable": True})
 
 
 def missing_capability(message: str, required: JSON) -> MCPError:
@@ -203,6 +213,7 @@ class TaskRecord:
     answers: dict[str, JSON] = field(default_factory=dict)
     result: JSON | None = None
     error: JSON | None = None
+    graph_version: str | None = None
 
 
 class Store(Protocol):
@@ -220,9 +231,13 @@ class Store(Protocol):
         """None for an unknown task and for another principal's task alike."""
         ...
 
-    async def claim_task(self, task_id: str, owner: str, lease_seconds: float) -> TaskRecord | None:
+    async def claim_task(
+        self, task_id: str, owner: str, lease_seconds: float, *,
+        graph_versions: Mapping[str, str] | None = None,
+    ) -> TaskRecord | None:
         """Take the lease on a `working` task whose lease is free or expired.
 
+        The recorded graph version must match the registration before the lease is taken.
         `owner` is unique for each claim, so a live lease can never be claimed again.
         """
         ...
@@ -271,8 +286,10 @@ class Store(Protocol):
         """
         ...
 
-    async def claimable_tasks(self, limit: int = 100) -> list[str]:
-        """Ids of `working` tasks whose lease is free or expired, oldest first."""
+    async def claimable_tasks(
+        self, limit: int = 100, *, graph_versions: Mapping[str, str] | None = None
+    ) -> list[str]:
+        """Ids of `working` tasks with a matching registration and a free or expired lease, oldest first."""
         ...
 
     async def delete_expired(self) -> list[str]:

@@ -73,6 +73,8 @@ uv run python examples/demo_client.py   # 터미널 2
    status: completed | result: {"topic": "MCP", ..., "approved": true}
 ```
 
+스킬 리소스나 다운로드 파일의 크기 또는 해시가 일치하지 않으면 데모 클라이언트는 종료 코드 1을 반환합니다.
+
 ## 사용법
 
 ### 1. 서버 만들기
@@ -171,9 +173,16 @@ Tasks를 지원하는 클라이언트는 `taskId`를 바로 받습니다. 진행
 
 서버가 꺼지면 다시 시작한 뒤 작업을 이어서 실행합니다. 끝난 노드는 다시 실행하지 않지만 **실행 중이던 노드는 다시 실행될 수 있습니다.** 이메일을 보내거나, 카드로 결제하거나, 다른 시스템을 바꾸는 노드는 두 번 실행돼도 안전하게 만드세요.
 
+배포 사이에 그래프가 바뀔 수 있다면 `graph_tool`에 `graph_version="article-v1"`처럼 비어 있지 않은 버전을 지정하세요. 서브그래프 안쪽을 포함해 진행 중인 실행에 영향을 주는 코드를 바꾸면 버전도 바꾸세요. 진행 중인 실행은 기록된 버전과 현재 등록이 정확히 일치해야 재개합니다. 버전을 추가하거나 제거해도 보류합니다. 보류한 Task는 현재 상태를 유지하고, 버전이 맞는 다른 Task는 계속 실행됩니다. 요청 안에서 재시도하면 새 입력 스키마를 검사하기 전에 재시도 가능한 버전 오류를 반환하며 같은 `requestState`를 다시 쓸 수 있습니다. 만료 전에 원래 등록을 복원하고 다시 시도하세요. 직접 실행은 무버전을 포함해 등록 버전이 같을 때만 결과를 다시 만들며, 완료한 Task는 등록 버전과 관계없이 저장된 결과를 반환합니다. 처음부터 재개할 때까지 버전을 생략한 실행은 기존 방식으로 처리합니다. 버전에는 UTF-8로 표현할 수 있는 문자열을 쓰세요. 문자열을 정규화하지 않고 비교합니다.
+
+`graph_version`을 처음 추가하거나 호환되지 않는 변경을 배포하기 전에 원래 등록에서 진행 중인 실행을 마치거나 취소하세요. 백업 복원, 마지막 그래프 단계와 결과 저장 사이의 장애, 문서화된 실행 경로 밖에서 다른 실행기에 작업을 넘기는 경우는 이 검사의 보호 범위에서 제외됩니다. [LangGraph 배포 지침](https://docs.langchain.com/oss/python/langgraph/backward-compatibility)
+
 ### 4. 파일 받고 돌려주기 (File Uploads)
 
 ```python
+import csv
+from io import StringIO
+
 from mcp_extensions_kit import FileSpec, OutputFile
 
 
@@ -185,10 +194,22 @@ from mcp_extensions_kit import FileSpec, OutputFile
 )
 async def summarize_csv(call: ToolCall) -> ToolOutput:
     data = call.files["file"].data          # 크기와 해시를 확인한 파일 내용
-    rows = len(data.splitlines()) - 1
+    source = StringIO(data.decode("utf-8", "replace"), newline="")
+    previous_limit = csv.field_size_limit()
+    csv.field_size_limit(max(previous_limit, len(data)))
+    try:
+        records = csv.reader(source)
+        next(records, None)  # Skip the header if present.
+        rows = sum(1 for _ in records)
+    finally:
+        csv.field_size_limit(previous_limit)
     summary = OutputFile("summary.csv", "text/csv", f"rows,{rows}\n".encode())
     return ToolOutput(f"{rows} rows.", files=[summary])
 ```
+
+헤더는 행 수에서 빼고, 따옴표로 감싼 필드 안의 줄바꿈은 같은 레코드에 포함합니다.
+업로드 크기가 CSV 필드 크기 제한보다 크면 예제는 파싱하는 동안 제한을 높입니다.
+이 제한은 스레드 간에 공유되므로 다른 스레드에서도 CSV를 파싱한다면 접근을 조율해야 합니다.
 
 첫 호출은 도구를 실행하지 않고 업로드 주소를 반환합니다. 클라이언트는 파일을 올린 뒤 같은 요청을 다시 보냅니다. 라이브러리는 저장된 파일의 크기와 SHA-256을 확인하고 도구를 한 번 실행합니다. 도구가 반환한 파일은 별도 주소에서 받습니다.
 

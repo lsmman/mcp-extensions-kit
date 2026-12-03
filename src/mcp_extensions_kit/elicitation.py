@@ -104,8 +104,10 @@ _EMAIL_LOCAL = re.compile(r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'
 _DNS_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 _DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
 _TIME = re.compile(r"([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?(?:[Zz]|[+-]([0-9]{2}):([0-9]{2}))")
-_URI_CHARS = re.compile(r"(?:[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})+")
+_URI_CHARS = re.compile(r"(?:[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})*")
 _URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
+_URI_AUTHORITY_END = re.compile(r"[/#?]")
+_URI_AUTHORITY = re.compile(r"(?:[^@]*@)?(?:\[[^\[\]@]*\]|[^:\[\]@]*)(?::[0-9]*)?")
 
 
 def _valid_email(value: str) -> bool:
@@ -117,9 +119,16 @@ def _valid_email(value: str) -> bool:
 
 
 def _valid_uri(value: str) -> bool:
-    """An absolute URI (RFC 3986 characters only, with a scheme)."""
+    """Check the URI scheme, character set and authority port syntax."""
     match = _URI_SCHEME.match(value)
-    return bool(match) and len(value) > match.end() and bool(_URI_CHARS.fullmatch(value, match.end() - 1))
+    if match is None or not _URI_CHARS.fullmatch(value, match.end()):
+        return False
+    remainder = value[match.end():]
+    if not remainder.startswith("//"):
+        return True
+    # RFC 3986 allows an empty port and limits a nonempty one to decimal digits.
+    authority = _URI_AUTHORITY_END.split(remainder[2:], maxsplit=1)[0]
+    return bool(_URI_AUTHORITY.fullmatch(authority))
 
 
 def _valid_date(value: str) -> bool:

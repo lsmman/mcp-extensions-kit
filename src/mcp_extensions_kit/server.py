@@ -74,13 +74,14 @@ from .contracts import (
     NeedsInput,
     canonical_json,
     digest,
+    graph_version_error,
     invalid_params,
     missing_capability,
     text_result,
 )
 from .elicitation import FormRequest, UrlRequest, parse_answer, require_modes
 from .files import FileInputError, FileManager, FileSpec, OutputFile, ReceivedFile
-from .graph import GraphRunner
+from .graph import GraphRunner, _check_graph_version
 from .skills import SkillCatalog
 from .state import InvalidState, StateCodec
 from .storage import LocalFileStorage
@@ -371,6 +372,7 @@ class _Tool:
     to_input: Callable[[JSON], Any] = dict
     to_result: Callable[[Any], JSON] | None = None
     task: bool = False
+    graph_version: str | None = None
 
 
 @asynccontextmanager
@@ -469,6 +471,17 @@ class _SkillsGetParams(_StrictParams):
 
 
 class ExtensionServer:
+    """Create an MCP extension server with a required non-empty `name`.
+
+    Pass `keys` as a non-empty sequence of distinct 32-byte keys for sealing and
+    opening state. The first key seals new state. Pass `data_dir` for the SQLite
+    databases and default file storage, and `public_url` for the client-facing
+    base URL used to build file links. Use HTTPS except on loopback hosts.
+
+    Raises `ValueError` for an invalid name, keys, or URL, and `OSError` if the
+    data directory cannot be created or configured.
+    """
+
     def __init__(
         self,
         name: str,
@@ -492,8 +505,10 @@ class ExtensionServer:
         os.chmod(self._data_dir, 0o700)
         # Nothing is opened here: SQLiteStore connects on first use, the checkpointer in the lifespan.
         self._store = SQLiteStore(self._data_dir / "tasks.db", clock=clock)
-        self._storage: FileStorage = storage or LocalFileStorage(
-            self._data_dir / "files", public_url=public_url, codec=self._codec, clock=clock
+        self._storage: FileStorage = (
+            storage if storage is not None else LocalFileStorage(
+                self._data_dir / "files", public_url=public_url, codec=self._codec, clock=clock
+            )
         )
         self._files = FileManager(self._codec, self._store, self._storage, clock=clock)
         self._catalog = SkillCatalog.from_directory(skills_dir) if skills_dir is not None else None
@@ -581,9 +596,26 @@ class ExtensionServer:
         to_input: Callable[[JSON], Any] = dict,
         to_result: Callable[[Any], JSON] | None = None,
         task: bool = True,
+        graph_version: str | None = None,
         annotations: Any = None,
     ) -> None:
+        """Register a LangGraph builder as a tool before calling `asgi_app()`.
+
+        `to_input` converts a copy of the tool arguments to the graph input.
+        `to_result` converts the final graph output to a complete MCP tool
+        result dict with a `content` list. The default returns the output as JSON
+        text and structured content. Supply `to_result` if the output does not
+        serialize to a JSON object. With `task=True`, clients that
+        declare Tasks get a Task. Other calls run inline. A node can run again
+        from its start when the graph resumes after an interruption.
+
+        Raises `RuntimeError` after app creation, `TypeError` for a non-boolean
+        `task` or a builder that is not a `StateGraph`, and `ValueError` for an
+        invalid or duplicate name, invalid registration options, or a graph
+        that fails to compile.
+        """
         self._check_new(name)
+        _check_graph_version(graph_version)
         if not isinstance(task, bool):
             raise TypeError("task must be a bool")
         if not isinstance(builder, StateGraph):
@@ -595,7 +627,7 @@ class ExtensionServer:
             raise ValueError("the graph does not compile") from None
         self._tools[name] = _Tool(
             name, "graph", description, compiled, validator, _annotations(annotations, None),
-            builder=builder, to_input=to_input, to_result=to_result, task=task,
+            builder=builder, to_input=to_input, to_result=to_result, task=task, graph_version=graph_version,
         )  # fmt: skip
 
     # --- the app ---------------------------------------------------------------------------------------
@@ -608,6 +640,16 @@ class ExtensionServer:
         host: str = "127.0.0.1",
         transport_security: TransportSecuritySettings | None = None,
     ) -> Starlette:
+        """Build the Starlette app once per server, after registering tools.
+
+        Supply `auth` and `token_verifier` together if either `host` or the host
+        in `public_url` is outside loopback (`127.0.0.1`, `localhost`, or `::1`).
+        Authentication is optional when both hosts are on loopback.
+
+        Raises `ValueError` for missing or incomplete authentication settings
+        or disabled DNS rebinding protection. Raises `RuntimeError` if the
+        server has already been built.
+        """
         if (auth is None) != (token_verifier is None):
             raise ValueError("auth and token_verifier must be given together")
         authenticated = auth is not None
@@ -767,6 +809,7 @@ class ExtensionServer:
                 self._tasks = TaskManager(
                     self._store,
                     dict(self._runners),
+                    graph_versions={t.name: t.graph_version for t in graphs if t.graph_version is not None},
                     clock=self._clock,
                     on_expired=self._delete_run_everywhere,
                 )
@@ -953,6 +996,19 @@ class ExtensionServer:
             raise invalid_params("Unknown tool")
         arguments = params.arguments if params.arguments is not None else {}
         info = CallInfo(tool.name, copy.deepcopy(arguments), principal, self._capabilities(ctx))
+        graph_state = None
+        if tool.kind == "graph" and params.request_state is not None:
+            try:
+                payload = self._codec.open(GRAPH_PURPOSE, params.request_state, binding=info.binding)
+                version = payload.pop("graph_version", None)
+                graph_state = self._graph_payload(payload)
+            except (InvalidState, KeyError, TypeError, ValueError, RecursionError):
+                pass  # preserve the normal argument error for malformed or unbound requests
+            else:
+                if version != tool.graph_version:
+                    if await self._store.is_consumed("graph:" + graph_state[1]):
+                        raise invalid_params(_INVALID_STATE)
+                    raise graph_version_error(removed=tool.graph_version is None)
         problem = _validate_arguments(tool.validator, info.arguments)
         if problem is not None:
             return text_result(problem, is_error=True)
@@ -961,14 +1017,14 @@ class ExtensionServer:
         except (ValueError, RecursionError):
             return text_result("The arguments contain a number that JSON cannot represent.", is_error=True)
         if tool.kind == "graph":
-            result = await self._call_graph(tool, info, params)
+            result = await self._call_graph(tool, info, params, graph_state)
         else:
             result = await self._call_plain_or_file(tool, info, params, ctx)
         return self._checked(tool.name, result)
 
     def _checked(self, name: str, result: JSON) -> JSON:
         """Every tools/call result is validated here, so the SDK never has to log a pydantic error."""
-        if result.get("resultType") not in ("complete", None) and result.get("resultType") != "complete":
+        if result.get("resultType") not in ("complete", None):
             return result  # input_required and upload_required are built by this module and files.py
         try:
             types.CallToolResult.model_validate(result, by_name=False)
@@ -1109,7 +1165,7 @@ class ExtensionServer:
 
     # ---
 
-    async def _call_graph(self, tool: _Tool, info: CallInfo, params) -> JSON:
+    async def _call_graph(self, tool: _Tool, info: CallInfo, params, graph_state) -> JSON:
         if tool.task and info.extension(TASKS) is not None:
             if params.request_state is not None:
                 raise invalid_params(_INVALID_STATE)  # nothing to continue: a task is created
@@ -1120,11 +1176,9 @@ class ExtensionServer:
             run_id = _INLINE_PREFIX + secrets.token_urlsafe(32)
             exp, rounds = self._clock() + _FLOW_TTL, 0
             return await self._advance_inline(runner, info, run_id, {}, exp, rounds, first=True)
-        try:
-            payload = self._codec.open(GRAPH_PURPOSE, params.request_state, binding=info.binding)
-            run_id, nonce, pending, exp, rounds = self._graph_payload(payload)
-        except (InvalidState, KeyError, TypeError, ValueError):
-            raise invalid_params(_INVALID_STATE) from None
+        if graph_state is None:
+            raise invalid_params(_INVALID_STATE)
+        run_id, nonce, pending, exp, rounds = graph_state
         if await self._store.is_consumed("graph:" + nonce):
             raise invalid_params(_INVALID_STATE)
         responses = params.input_responses or {}
@@ -1192,6 +1246,9 @@ class ExtensionServer:
                 "exp": exp,
                 "rounds": rounds + 1,
             }
+            version = self._tools[info.tool].graph_version
+            if version is not None:
+                payload["graph_version"] = version
             state = self._codec.seal(GRAPH_PURPOSE, payload, binding=info.binding, expires_at=exp)
         except MCPError:
             await self._forget(runner, run_id)  # a question that cannot be shown can never be answered

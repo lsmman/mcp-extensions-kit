@@ -1734,3 +1734,98 @@ async def test_logs_and_responses_do_not_contain_user_data(db_path, clock, caplo
     assert argument_marker not in everything and answer_marker not in everything
     for task_id in ids:
         assert task_id[:7] not in caplog.text
+
+
+def test_held_tasks_do_not_hide_compatible_work(tmp_path, monkeypatch):
+    monkeypatch.setattr(tasks, "_CLAIM_BATCH", 1)
+
+    async def main():
+        clock = Clock()
+        runner = Runner(finish_now)
+        async with open_store(tmp_path / "tasks.db", clock) as store:
+            for i in range(12):
+                await store.create_task(raw_record(str(i), graph_version="old"))
+            await store.create_task(raw_record("new", graph_version="current"))
+            manager = make_manager(store, {"job": runner}, clock, graph_versions={"job": "current"})
+            async with manager.run():
+                await store.wait_done("claimable_tasks", 1)
+                assert store.results["claimable_tasks"][0] == ["new"]
+                await wait_status(store, "new", "alice", "completed")
+            assert [args[0] for args in runner.calls] == ["new"]
+
+    anyio.run(main)
+
+
+@pytest.mark.parametrize("explicit", [False, True], ids=["registered-runner", "version-map"])
+def test_direct_graph_registration_keeps_runner_hold_nonterminal(tmp_path, explicit):
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.graph import END, START, StateGraph
+
+    from mcp_extensions_kit.graph import GraphRunner, ask_user
+
+    async def main():
+        saver = InMemorySaver()
+        clock = Clock()
+        graph = StateGraph(dict)
+        def review(state):
+            question = FormRequest("Name?", FORM["params"]["requestedSchema"])
+            return {"ok": ask_user(question).accepted}
+
+        graph.add_node("review", review)
+        graph.add_edge(START, "review")
+        graph.add_edge("review", END)
+        async with open_store(tmp_path / "tasks.db", clock) as store:
+            def registered(version):
+                runner = GraphRunner(graph, saver, name="job", graph_version="other" if explicit else version)
+                options = {"graph_versions": {"job": version}} if explicit else {}
+                return make_manager(store, {"job": runner}, clock, **options)
+
+            original = registered("v1")
+            async with original.run():
+                tid = (await original.create(call(capabilities=FORM_CAPS)))["taskId"]
+                paused = await wait_status(store, tid, "alice", "input_required")
+            changed = registered("v2")
+            answers = {next(iter(paused.input_requests)): accept()}
+            async with changed.run():
+                with pytest.raises(MCPError, match="graph version"):
+                    await changed.update(tid, "alice", answers)
+                assert (await changed.get(tid, "alice", FORM_CAPS))["status"] == "input_required"
+            async with original.run():
+                await original.update(tid, "alice", answers)
+                done = await wait_status(store, tid, "alice", "completed")
+                assert done.result["structuredContent"] == {"ok": True}
+
+    anyio.run(main)
+
+
+def test_runner_version_hold_is_never_stored_as_a_tool_error(tmp_path, monkeypatch):
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.graph import END, START, StateGraph
+
+    from mcp_extensions_kit.graph import GraphRunner, ask_user
+
+    monkeypatch.setattr(tasks, "_POLL_INTERVAL", 60)
+
+    async def main():
+        graph = StateGraph(dict)
+        graph.add_node("ask", lambda state: ask_user(FormRequest("Name?", FORM["params"]["requestedSchema"])))
+        graph.add_edge(START, "ask")
+        graph.add_edge("ask", END)
+        saver = InMemorySaver()
+        original = GraphRunner(graph, saver, name="job", graph_version="v1")
+        await original.advance("t", {}, {})
+        changed = GraphRunner(graph, saver, name="job", graph_version="v2")
+        # The task row passes the registration check, but the delegated checkpoint belongs to v1.
+        async with open_store(tmp_path / "tasks.db", Clock()) as store:
+            await store.create_task(raw_record("t", graph_version="v2"))
+            delegated = Runner(changed.advance)
+            manager = make_manager(store, {"job": delegated}, Clock(), graph_versions={"job": "v2"})
+            async with manager.run():
+                await store.wait_done("claim_task", 1)
+                # The worker scans again after releasing the slot, even when it wrote no result.
+                await store.wait_done("claimable_tasks", 2)
+                assert delegated.calls and not manager._runs
+                record = await store.get_task("t", "alice")
+                assert record.status == "working" and record.result is None
+
+    anyio.run(main)

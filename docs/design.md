@@ -92,6 +92,7 @@ def require_modes(capabilities: JSON, requests: Iterable[JSON]) -> None: ...  # 
 ```
 
 - 폼 스키마는 스펙에서 허용하는 평평한 형식만 받습니다. 비밀번호, API 키, 토큰, 결제 인증정보로 보이는 필드는 거부합니다. 이름으로 찾는 보조 장치이므로 모든 비밀값을 막지는 못합니다.
+- 폼의 `uri` 문자열에는 스킴이 필요합니다. [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986.html#section-3)에 따라 빈 경로와 빈 포트를 허용하며, 포트에 값이 있으면 ASCII 숫자로만 이루어져야 합니다.
 - URL은 HTTPS만 받습니다. 로컬 개발용 주소(`localhost`, `127.0.0.1`, `[::1]`)만 HTTP를 허용하고, 사용자 정보가 든 URL은 거부합니다.
 - 클라이언트의 `elicitation: {}`는 폼만 지원한다는 뜻입니다.
 - 폼의 `accept`에는 스키마에 맞는 `content`가 필요합니다. URL 응답, `decline`, `cancel`에서는 `content`를 버립니다.
@@ -128,7 +129,7 @@ class LocalFileStorage:   # FileStorage 구현. 개발과 단일 서버용
 - `PUT /files/u/{token}`과 `GET /files/d/{token}`을 제공합니다. 토큰 자체가 권한이므로 `credentials`는 `"omit"`입니다. 토큰은 `StateCodec`으로 만들고, 업로드용과 다운로드용을 구분합니다.
 - 업로드는 받으면서 크기를 확인합니다. SHA-256은 `stat`에서 **저장된 파일을 다시 읽어** 계산합니다. 크기가 다르거나 `Content-Type`이 다르면 저장하지 않습니다. 디스크에 모두 쓴 뒤 원자적으로 저장하고, 덮어쓰지 않습니다. 같은 키의 파일이 있으면 409입니다.
 - **알려진 한계:** 2차 호출이 파일을 읽고 삭제한 뒤에도 업로드 주소가 유효하면 파일을 한 번 더 올릴 수 있습니다. 이미 사용한 상태는 거부되므로 도구는 다시 실행되지 않고, 남은 파일은 정기적으로 정리합니다. 민감한 파일을 필요 이상 보관하지 않기 위해 바로 삭제하는 방식을 택했습니다.
-- 다운로드는 전체 요청(200), 단일 Range(206), 잘못된 Range(416)를 처리하고, 강한 `ETag`를 보냅니다. 파일을 압축하거나 다른 주소로 보내지 않습니다.
+- 다운로드 GET은 전체 파일(200) 또는 요청한 단일 바이트 범위(206)를 보내며, 해당 범위에서 보낼 바이트가 없으면 416을 반환합니다. Range 형식이 잘못됐거나 여러 범위를 요청하면 전체 파일을 보냅니다. HEAD는 Range를 무시하고 전체 파일 크기를 `Content-Length`로 반환하며 본문은 비어 있습니다. 다운로드 응답에는 강한 `ETag`를 사용하고, 파일을 압축하거나 다른 주소로 보내지 않습니다.
 - 파일을 저장한 시각을 `clock` 기준으로 기록합니다. `delete_older_than`은 이 시각을 기준으로 오래된 파일과 중간에 끊긴 업로드를 지웁니다.
 - 파일 이름 때문에 헤더가 변조되지 않게 합니다. `nosniff`와 `attachment`를 설정하고, 응답과 로그에 토큰을 남기지 않습니다.
 
@@ -171,7 +172,7 @@ def ask_user(request: FormRequest | UrlRequest) -> ElicitAnswer: ...   # 노드�
 class GraphRunner:   # Runner 구현
     def __init__(self, builder: StateGraph, checkpointer: BaseCheckpointSaver, *, name: str,
                  to_input: Callable[[JSON], Any] = dict,
-                 to_result: Callable[[Any], JSON] | None = None): ...
+                 to_result: Callable[[Any], JSON] | None = None, graph_version: str | None = None): ...
     async def delete(self, run_id: str) -> None: ...
 ```
 
@@ -185,11 +186,32 @@ class GraphRunner:   # Runner 구현
 - 서브그래프 안의 질문은 같은 방식으로 안전한지 확인할 수 없어 `UnsupportedInterrupt`로 거부합니다.
 - 이 처리에는 LangGraph의 비공개 함수 `_interrupt_id`를 사용합니다. LangGraph 버전을 올리면 관련 테스트를 다시 확인해야 합니다.
 
+#### 배포가 바뀐 뒤 그래프 재개
+
+`graph_version`은 배포자가 정하는 비어 있지 않은 문자열입니다. 대기하던 노드를 삭제하거나 이름을 바꾸면 LangGraph가 남은 작업이 없는 것처럼 상태를 읽을 수 있습니다. 서브그래프 안쪽 노드가 바뀌면 해당 작업을 건너뛰고 다음 노드까지 실행할 수 있습니다. 그래서 현재 그래프로 체크포인트를 해석하기 전에 등록 버전을 비교합니다. 노드·서브그래프·엣지·`defer`·입출력 변환기를 바꿀 때 진행 중인 실행에 영향이 있으면 버전도 바꿔야 합니다. 같은 버전을 재사용하면 코드 변경은 감지할 수 없습니다. 서브그래프 안에서 묻는 질문에는 기존의 `UnsupportedInterrupt` 제한이 적용됩니다.
+
+| 실행 경로 | 버전을 기록하는 곳 | 실행 기록과 현재 등록의 버전이 다를 때 (한쪽만 생략한 경우 포함) |
+|---|---|---|
+| Task | 최초 버전 지정 Task를 만들 때 nullable TEXT 컬럼 하나를 추가합니다. 컬럼 추가와 버전을 담은 행 삽입은 같은 트랜잭션입니다. | 큐에서 임대 후보 수를 제한하기 전에 버전을 비교합니다. 임대 트랜잭션과 답변 저장 전에도 버전을 확인합니다. 조회 시 현재 상태와 고정 안내 문구를 반환합니다. 완료한 Task는 기존 결과를 반환합니다. |
+| 요청 안에서 실행 | 질문을 돌려줄 때 봉인하는 `requestState` | 같은 요청에 묶인 유효한 상태라면 새 입력 스키마를 검사하거나 상태를 소비하기 전에 재시도 가능한 오류를 반환합니다. 만료 전에 원래 등록으로 같은 상태와 답을 다시 보내면 이어집니다. |
+| 직접 사용하는 `GraphRunner` | 체크포인트 메타데이터의 JSON 버전 문자열 | 결과를 조회할 때도 무버전을 포함해 등록 버전이 정확히 일치해야 하며, 다르면 결과를 재구성하기 전에 `GraphVersionHold`로 보류합니다. |
+
+서버는 `graph_tool` 등록에서 버전을 읽습니다. 실행기가 교체되어도 같은 기준을 적용합니다. 기록에 버전이 없는 실행은 원래의 무버전 등록을 복원하면 이어집니다. 양쪽 모두 버전이 없으면 기존 재개·저장 방식을 사용합니다. 버전은 UTF-8로 표현 가능한 문자열이어야 하며 정규화하지 않습니다. 보류해도 Task나 요청 상태의 기존 유효 기간은 연장되지 않습니다.
+
+직접 `TaskManager`를 구성할 때는 도구별 `graph_versions`가 등록 버전입니다. 이 인자를 생략하고 `GraphRunner`를 직접 등록하면 생성할 때 지정한 버전을 한 번 읽습니다. Task를 재개할 때는 등록과 Task 행을 비교합니다. 실행기가 별도로 버전 보류를 알리면 Task는 미완료 상태로 남습니다.
+
+처음 버전을 지정하면 저장된 직접 실행은 모두 새 그래프로 읽기 전에 보류합니다. 이미 완료한 무버전 직접 실행의 결과는 원래 무버전 등록에서 조회할 수 있습니다. Task는 별도로 종결 상태와 결과를 보관하므로 버전 추가 후에도 저장한 결과를 그대로 반환합니다.
+
+요청 안에서 발급한 상태는 새 등록이 Tasks를 켜더라도 버전을 먼저 검사합니다. 등록에서 버전을 제거한 경우 오류 코드는 main과 같은 `-32602`이며, `data.retryable`은 `true`입니다. 만료 전에 원래 등록으로 같은 상태와 답을 다시 보낼 수 있습니다.
+
+`graph_version`을 처음 지정하거나 호환되지 않는 코드를 배포하기 전에 원래 등록에서 진행 중인 실행을 마치거나 취소하세요. LangGraph도 중단된 실행이 남아 있는 동안 기존 노드를 유지하도록 안내합니다. 백업 복원, 마지막 단계와 결과 저장 사이의 장애, 문서화된 경로 밖에서 다른 실행기에 작업을 넘기는 경우는 보호 범위에서 제외합니다. [LangGraph 배포 지침](https://docs.langchain.com/oss/python/langgraph/backward-compatibility)
+
 ### `tasks.py`
 
 ```python
 class TaskManager:
     def __init__(self, store: Store, runners: Mapping[str, Runner], *,
+                 graph_versions: Mapping[str, str] | None = None,
                  ttl_ms: int = 86_400_000, poll_interval_ms: int = 1000,
                  lease_seconds: float = 30, clock: Callable[[], float] = time.time,
                  on_expired: Callable[[str], Awaitable[None]] | None = None): ...
@@ -228,7 +250,7 @@ class ExtensionServer:
                  clock: Callable[[], float] = time.time): ...
     def tool(self, name, *, description, input_schema, files=None, annotations=None): ...  # 데코레이터
     def graph_tool(self, name, builder, *, description, input_schema, to_input=dict,
-                   to_result=None, task=True, annotations=None) -> None: ...
+                   to_result=None, task=True, graph_version=None, annotations=None) -> None: ...
     def asgi_app(self, *, auth=None, token_verifier=None, host="127.0.0.1",
                  transport_security=None) -> Starlette: ...
 ```

@@ -40,20 +40,24 @@ import anyio
 from mcp.shared.exceptions import MCPError
 
 from .contracts import (
+    GRAPH_VERSION_HOLD,
     INTERNAL_ERROR,
     JSON,
     TASKS,
     CallInfo,
     Completed,
+    GraphVersionHold,
     NeedsInput,
     Runner,
     Store,
     TaskRecord,
+    graph_version_error,
     invalid_params,
     missing_capability,
     text_result,
 )
 from .elicitation import parse_answer, parse_request, require_modes
+from .graph import GraphRunner, _check_graph_version
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +158,7 @@ class TaskManager:
         store: Store,
         runners: Mapping[str, Runner],
         *,
+        graph_versions: Mapping[str, str] | None = None,
         ttl_ms: int = 86_400_000,
         poll_interval_ms: int = 1000,
         lease_seconds: float = 30,
@@ -164,6 +169,14 @@ class TaskManager:
             raise ValueError("lease_seconds must be a positive number")
         self._store = store
         self._runners = dict(runners)
+        # A directly registered GraphRunner declares its version here. Servers pass their tool registry.
+        if graph_versions is None:
+            graph_versions = {name: r.graph_version for name, r in runners.items()
+                              if isinstance(r, GraphRunner) and r.graph_version is not None}
+        self._graph_versions = dict(graph_versions)
+        self._claim_options = {"graph_versions": self._graph_versions} if self._graph_versions else {}
+        for version in self._graph_versions.values():
+            _check_graph_version(version)
         self._ttl_ms = ttl_ms
         self._poll_interval_ms = poll_interval_ms
         self._lease_seconds = lease_seconds
@@ -245,7 +258,7 @@ class TaskManager:
         # Skipped tasks come first in the list, so the list must be long enough to reach past them.
         limit = _CLAIM_BATCH + len(self._quarantine) + len(self._runs)
         had_errors = False
-        for task_id in await self._store.claimable_tasks(limit):
+        for task_id in await self._store.claimable_tasks(limit, **self._claim_options):
             if free <= 0:
                 break
             if task_id in self._runs or task_id in self._quarantine:
@@ -264,7 +277,7 @@ class TaskManager:
     async def _start(self, task_id: str) -> bool:
         owner = secrets.token_urlsafe(16)  # unique for every claim
         claimed_at = time.monotonic()  # before the claim, so the deadline is never too late
-        record = await self._store.claim_task(task_id, owner, self._lease_seconds)
+        record = await self._store.claim_task(task_id, owner, self._lease_seconds, **self._claim_options)
         if record is None:
             return False
         runner = self._runners.get(record.tool)
@@ -304,9 +317,13 @@ class TaskManager:
                 group.start_soon(self._watch_lease, run)
                 group.start_soon(self._renew_lease, record.task_id, owner, run)
                 try:
-                    result = await runner.advance(
-                        record.task_id, copy.deepcopy(record.arguments), copy.deepcopy(record.answers)
-                    )
+                    args = (record.task_id, copy.deepcopy(record.arguments), copy.deepcopy(record.answers))
+                    if type(runner) is GraphRunner:
+                        result = await runner._advance(*args, managed=True)  # version checked at claim
+                    else:
+                        result = await runner.advance(*args)
+                except GraphVersionHold:
+                    result = _ABANDONED
                 except anyio.get_cancelled_exc_class():
                     # Ours (lease lost, user cancel) or an outer scope's (shutdown): let it through.
                     # Anything else is the runner raising CancelledError by itself: a failure.
@@ -425,6 +442,10 @@ class TaskManager:
 
     # --- tasks/* ------------------------------------------------------------------------------------
 
+    def _eligible(self, record: TaskRecord) -> bool:
+        version = self._graph_versions.get(record.tool)
+        return version == record.graph_version
+
     def _fields(self, record: TaskRecord) -> JSON:
         fields: JSON = {
             "taskId": record.task_id,
@@ -436,6 +457,8 @@ class TaskManager:
         }
         if record.status_message is not None:
             fields["statusMessage"] = record.status_message
+        if record.status in ("working", "input_required") and not self._eligible(record):
+            fields["statusMessage"] = GRAPH_VERSION_HOLD
         return fields
 
     async def create(self, call: CallInfo) -> JSON:
@@ -451,6 +474,7 @@ class TaskManager:
             task_id=secrets.token_urlsafe(32),
             principal=call.principal,
             tool=call.tool,
+            graph_version=self._graph_versions.get(call.tool),
             arguments=copy.deepcopy(call.arguments),
             status="working",
             created_at=now,
@@ -485,6 +509,8 @@ class TaskManager:
         record = await self._lookup(task_id, principal)
         if record.status != "input_required":
             return dict(_ACK)  # working or finished: nothing to answer
+        if not self._eligible(record):
+            raise graph_version_error()
         # Validate every answer for an outstanding key before saving any. Keys are never reused, so
         # an answer that is valid for a key stays valid even if the outstanding set changes meanwhile.
         answers: dict[str, JSON] = {}
