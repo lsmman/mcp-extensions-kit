@@ -66,6 +66,8 @@ The demo server uses all four features. The demo client sends plain MCP requests
    status: completed | result: {"topic": "MCP", ..., "approved": true}
 ```
 
+The demo client exits with status 1 if a skill resource or download fails its size or digest check.
+
 ## Usage
 
 ### 1. Create a server
