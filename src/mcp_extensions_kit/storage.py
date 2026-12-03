@@ -50,6 +50,7 @@ _MIME = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-
 _TMP_NAME = re.compile(r"[0-9a-f]{32}")
 _DIGITS = re.compile(r"[0-9]{1,20}")
 _RANGE = re.compile(r"bytes=([0-9]{0,20})-([0-9]{0,20})", re.IGNORECASE)
+_ETAG_LIST_ITEM = re.compile(r'[ \t]*((?:W/)?"[\x21\x23-\x7e\x80-\xff]*")?[ \t]*(?:,|\Z)')
 # Claude refuses a target URL of 8,192 bytes or more.
 _MAX_URL_BYTES = 8192
 _CHUNK = 64 * 1024
@@ -293,6 +294,23 @@ def _disposition(name: str) -> str:
 
 class _Unsatisfiable(Exception):
     pass
+
+
+def _matches_etag(values: list[str], etag: str, *, weak: bool) -> bool:
+    value = ",".join(values)
+    if value.strip(" \t") == "*":
+        return True
+    matched = False
+    offset = 0
+    while offset < len(value):
+        item = _ETAG_LIST_ITEM.match(value, offset)
+        if item is None:
+            return False
+        tag = item[1]
+        if tag is not None:
+            matched |= (tag.removeprefix("W/") if weak else tag) == etag
+        offset = item.end()
+    return matched
 
 
 def _parse_range(header: str, size: int) -> tuple[int, int] | None:
@@ -542,6 +560,15 @@ class LocalFileStorage:
             if not await to_thread.run_sync(blob.open_and_hash, self._blob_path(key)):
                 return _error(404)
             etag = f'"{blob.sha256}"'
+            if request.method == "GET":
+                conditional_headers = _FILE_HEADERS | {"ETag": etag}
+                if_match = request.headers.getlist("if-match")
+                if if_match and not _matches_etag(if_match, etag, weak=False):
+                    return Response(status_code=412, headers=conditional_headers)
+                if_none_match = request.headers.getlist("if-none-match")
+                if if_none_match and _matches_etag(if_none_match, etag, weak=True):
+                    return Response(status_code=304, headers=conditional_headers)
+
             ranges = request.headers.getlist("range")
             span: tuple[int, int] | None = None
             # If-Range: a validator that is not our exact strong ETag means "send the whole file".
