@@ -601,8 +601,9 @@ class ExtensionServer:
 
         `to_input` converts a copy of the tool arguments to the graph input.
         `to_result` converts the final graph output to a complete MCP tool
-        result dict with a `content` list. By default, the final state is returned
-        as JSON text and structured content. With `task=True`, clients that
+        result dict with a `content` list. The default returns the output as JSON
+        text and structured content. Supply `to_result` if the output does not
+        serialize to a JSON object. With `task=True`, clients that
         declare Tasks get a Task. Other calls run inline. A node can run again
         from its start when the graph resumes after an interruption.
 
