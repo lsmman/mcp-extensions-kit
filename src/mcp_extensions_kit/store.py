@@ -136,6 +136,30 @@ def _holds_lease(row: sqlite3.Row | None, owner: str, now: float) -> bool:
     )
 
 
+_PREPARE_LOCK = threading.Lock()
+
+
+def prepare_owner_only_file(path: Path) -> None:
+    """Create `path` as 0600 so it is never readable by others, or tighten an existing file.
+
+    POSIX record locks belong to the process: closing any descriptor of a file drops every lock
+    this process holds on it, including those of open SQLite connections. So an existing file is
+    changed by path and never opened. A new file is created and closed under a lock, and callers
+    connect only after this returns, so no other caller can connect to the new file before the
+    close. A connection opened some other way is not covered.
+    """
+    with _PREPARE_LOCK:
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            os.chmod(path, 0o600)
+            return
+        try:
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
+
+
 class SQLiteStore:
     """A `Store` kept in one SQLite file (WAL, synchronous=FULL), safe across threads and processes."""
 
@@ -167,20 +191,8 @@ class SQLiteStore:
 
     def _open(self) -> sqlite3.Connection:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        # Create the file as 0600 so it is never readable by others, and tighten an older file.
         # SQLite gives the -wal and -shm files the mode of the main file.
-        # An existing file is never opened here: POSIX record locks belong to the process, so
-        # closing any descriptor of the file would drop the locks of this process's other
-        # connections to it.
-        try:
-            fd = os.open(self._path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            os.chmod(self._path, 0o600)
-        else:
-            try:
-                os.fchmod(fd, 0o600)
-            finally:
-                os.close(fd)
+        prepare_owner_only_file(self._path)
         conn = sqlite3.connect(
             self._path,
             timeout=_BUSY_TIMEOUT_SECONDS,

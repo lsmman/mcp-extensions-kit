@@ -2853,6 +2853,24 @@ def test_a_failing_checkpointer_leaves_nothing_open(tmp_path, monkeypatch):
     anyio.run(main)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX record locks")
+def test_opening_the_checkpointer_keeps_other_connections_file_lock(tmp_path, lock_seen_from_another_process):
+    # POSIX record locks belong to the process: closing any descriptor of the file drops them all.
+    db = tmp_path / "checkpoints.db"
+
+    async def main():
+        async with server_module._open_checkpointer(db):
+            pass  # creates the file and its tables
+        with contextlib.closing(sqlite3.connect(db)) as first:
+            first.execute("PRAGMA journal_mode=WAL")
+            first.execute("SELECT count(*) FROM checkpoints").fetchone()
+            assert lock_seen_from_another_process(db) == "locked"
+            async with server_module._open_checkpointer(db):
+                assert lock_seen_from_another_process(db) == "locked"
+
+    anyio.run(main)
+
+
 def test_cancelling_the_app_closes_everything_without_hanging(tmp_path, monkeypatch):
     events: list[str] = []
     record_lifespan(monkeypatch, events)

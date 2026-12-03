@@ -85,7 +85,7 @@ from .graph import GraphRunner, _check_graph_version
 from .skills import SkillCatalog
 from .state import InvalidState, StateCodec
 from .storage import LocalFileStorage
-from .store import SQLiteStore
+from .store import SQLiteStore, prepare_owner_only_file
 from .tasks import TaskManager
 
 logger = logging.getLogger(__name__)
@@ -378,11 +378,7 @@ class _Tool:
 @asynccontextmanager
 async def _open_checkpointer(path: Path):
     """LangGraph's SQLite saver as a private (0600) file. Its close is shielded from cancellation."""
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        os.fchmod(fd, 0o600)
-    finally:
-        os.close(fd)
+    prepare_owner_only_file(path)
     cm = AsyncSqliteSaver.from_conn_string(str(path))
     saver = await cm.__aenter__()
     try:

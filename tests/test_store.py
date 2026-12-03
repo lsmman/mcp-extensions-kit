@@ -231,37 +231,17 @@ async def test_existing_database_with_wide_permissions_is_tightened(db_path, clo
     assert stat.S_IMODE(db_path.stat().st_mode) == 0o600
 
 
-# Another process asks the kernel whether any lock is held on the whole file (F_GETLK).
-_LOCK_PROBE = r"""
-import fcntl, os, struct, sys
-fd = os.open(sys.argv[1], os.O_RDWR)
-if sys.platform == "darwin":
-    fmt = "qqihh"
-    out = fcntl.fcntl(fd, fcntl.F_GETLK, struct.pack(fmt, 0, 0, 0, fcntl.F_WRLCK, 0))
-    typ = struct.unpack(fmt, out)[3]
-else:
-    fmt = "hhqqi"
-    out = fcntl.fcntl(fd, fcntl.F_GETLK, struct.pack(fmt, fcntl.F_WRLCK, 0, 0, 0, 0))
-    typ = struct.unpack(fmt, out)[0]
-print("locked" if typ != fcntl.F_UNLCK else "unlocked")
-"""
-
-
-def _lock_seen_from_another_process(path: Path) -> str:
-    return subprocess.run(
-        [sys.executable, "-c", _LOCK_PROBE, str(path)], capture_output=True, text=True, check=True
-    ).stdout.strip()
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX record locks")
 @anyio_test
-async def test_opening_a_second_store_keeps_the_first_connections_file_lock(db_path, clock):
+async def test_opening_a_second_store_keeps_the_first_connections_file_lock(
+    db_path, clock, lock_seen_from_another_process
+):
     # POSIX record locks belong to the process: closing any descriptor of the file drops them all.
     async with open_store(db_path, clock) as one, open_store(db_path, clock) as two:
         await one.consume_once("a", T0 + 60)  # opens the first connection
-        assert _lock_seen_from_another_process(db_path) == "locked"
+        assert lock_seen_from_another_process(db_path) == "locked"
         await two.is_consumed("b")  # first use of the second store opens its connection
-        assert _lock_seen_from_another_process(db_path) == "locked"
+        assert lock_seen_from_another_process(db_path) == "locked"
 
 
 @anyio_test
