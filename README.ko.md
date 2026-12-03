@@ -46,6 +46,9 @@ uv run python examples/demo_server.py   # 터미널 1
 uv run python examples/demo_client.py   # 터미널 2
 ```
 
+서버를 실행한 상태에서 `uv run python examples/agent_client.py "MCP" --decision approve`로 초안을 승인할 수 있습니다.
+거절하려면 `--decision decline`을 사용합니다. 두 명령 모두 초안과 결정 결과를 출력합니다.
+
 데모 서버에는 네 기능이 모두 있습니다. 데모 클라이언트는 MCP 요청을 직접 보내고 결과를 출력합니다.
 
 ```text

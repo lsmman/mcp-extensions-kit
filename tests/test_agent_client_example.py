@@ -7,8 +7,29 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+def test_poll_rejects_completion_after_deadline(monkeypatch):
+    monkeypatch.syspath_prepend(str(EXAMPLES))
+    import agent_client
+
+    now = 0
+
+    def late_completion(request):
+        nonlocal now
+        now = 2
+        return httpx.Response(200, json={"result": {"status": "completed"}})
+
+    monkeypatch.setattr(agent_client, "time", SimpleNamespace(monotonic=lambda: now))
+    with httpx.Client(base_url=agent_client.BASE, transport=httpx.MockTransport(late_completion)) as http:
+        with pytest.raises(TimeoutError):
+            agent_client.wait_for_task(http, "task", timeout=1)
 
 
 def test_agent_client_accepts_and_declines(tmp_path):

@@ -46,6 +46,9 @@ uv run python examples/demo_server.py   # terminal 1
 uv run python examples/demo_client.py   # terminal 2
 ```
 
+With the server running, try `uv run python examples/agent_client.py "MCP" --decision approve`.
+Use `--decision decline` to reject the outline. Both commands print the outline and the decision.
+
 The demo server uses all four features. The demo client sends plain MCP requests and prints what comes back:
 
 ```text

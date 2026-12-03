@@ -19,14 +19,14 @@ def wait_for_task(http, task_id, timeout=10):
         if remaining <= 0:
             raise TimeoutError("timed out waiting for task")
         result = rpc(http, "tasks/get", {"taskId": task_id}, name=task_id)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("timed out waiting for task")
         status = result.get("status") if isinstance(result, dict) else None
         if not isinstance(status, str):
             raise ValueError("missing or invalid status")
         if status != "working":
             return result
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("timed out waiting for task")
         time.sleep(min(0.2, remaining))
 
 
