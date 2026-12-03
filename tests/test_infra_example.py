@@ -281,18 +281,22 @@ async def _answer(client, task_id, key, action, content=None):
     assert result["resultType"] == "complete"
 
 
-async def _reach_service_question(client, plan_id):
+async def _reach_cost_question(client, plan_id):
     task = await client.call_tool("apply_plan", {"plan_id": plan_id}, allow_claimed=True)
     assert isinstance(task, TaskStarted) and task.status == "working"
     key, message = await _question(client, task.task_id)
-    summary = "Create sandbox-plus for 12 credits per month. Remove cache-old."
-    assert summary in message
-    assert "cache-old" in message.replace(summary, "")
+    assert "Create sandbox-plus for 12 credits per month. Remove cache-old." in message
+    assert "장부에서 확인한 제거 대상: cache-old" in message
     assert "sandbox-plus를 월 12크레딧에 만들까요?" in message
-    await _answer(client, task.task_id, key, "accept", {"approve_cost": True})
-    service_key, message = await _question(client, task.task_id, key)
+    return task.task_id, key
+
+
+async def _reach_service_question(client, plan_id):
+    task_id, key = await _reach_cost_question(client, plan_id)
+    await _answer(client, task_id, key, "accept", {"approve_cost": True})
+    service_key, message = await _question(client, task_id, key)
     assert message == "제거할 서비스 이름을 입력하세요."
-    return task.task_id, service_key
+    return task_id, service_key
 
 
 def _assert_ledger(data_dir, plan_id, receipt_id=None):
@@ -333,7 +337,9 @@ async def _check_receipt(client, http, result):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="The kit uses POSIX subprocess and file-locking APIs")
-@pytest.mark.parametrize("case", ["restart", "corrected", "mismatch", "declined", "cancelled"])
+@pytest.mark.parametrize(
+    "case", ["restart", "corrected", "mismatch", "declined", "cost_declined", "cancelled"]
+)
 def test_infra_sdk_loopback(tmp_path, case):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -348,11 +354,22 @@ def test_infra_sdk_loopback(tmp_path, case):
                     plan_id = await _upload(client, http)
                     missing = await client.call_tool("export_receipt", {"receipt_id": "missing"})
                     assert missing.is_error
+                    if case == "cost_declined":
+                        task_id, cost_key = await _reach_cost_question(client, plan_id)
+                        await _answer(client, task_id, cost_key, "decline")
+                        task = await _status(client, task_id, "completed", cost_key)
+                        assert task["result"]["structuredContent"] == {"outcome": "declined"}
+                        _assert_ledger(tmp_path, plan_id)
+                        return
                     task_id, service_key = await _reach_service_question(client, plan_id)
                     _assert_ledger(tmp_path, plan_id)
                     if case == "cancelled":
                         await _request(client, "tasks/cancel", taskId=task_id)
                         await _status(client, task_id, "cancelled")
+                        # A later query of the same task still sees it cancelled and the ledger unchanged.
+                        again = await _request(client, "tasks/get", taskId=task_id)
+                        assert again["status"] == "cancelled" and "result" not in again
+                        _assert_ledger(tmp_path, plan_id)
                     elif case == "declined":
                         await _answer(client, task_id, service_key, "decline")
                         task = await _status(client, task_id, "completed")
@@ -367,6 +384,14 @@ def test_infra_sdk_loopback(tmp_path, case):
                         task = await _status(client, task_id, "completed")
                         if case == "corrected":
                             receipt = await _check_receipt(client, http, task["result"])
+                            _assert_ledger(tmp_path, plan_id, receipt)
+                            # cache-old is gone from the ledger, so a new plan stops before any question.
+                            later_plan = await _upload(client, http)
+                            later = await client.call_tool(
+                                "apply_plan", {"plan_id": later_plan}, allow_claimed=True
+                            )
+                            later = await _status(client, later.task_id, "completed")
+                            assert later["result"]["structuredContent"] == {"outcome": "plan_conflict"}
                             _assert_ledger(tmp_path, plan_id, receipt)
                         else:
                             assert task["result"]["structuredContent"] == {"outcome": "name_mismatch"}

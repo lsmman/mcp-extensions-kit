@@ -61,6 +61,11 @@ class InfraStore:
         with closing(self._connect()) as db:
             return self._read_plan(db, plan_id)
 
+    def find_service(self, name: str) -> str | None:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT name FROM services WHERE name = ?", (name,)).fetchone()
+        return row[0] if row else None
+
     def apply_plan(self, plan_id: str) -> str | None:
         with closing(self._connect()) as db, db:
             # A concurrent retry sees the committed receipt before changing any services.

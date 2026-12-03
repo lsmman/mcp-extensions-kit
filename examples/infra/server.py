@@ -34,6 +34,7 @@ class InfraState(MessagesState):
     plan_id: str
     create: Operation
     remove: Operation
+    ledger_target: str
     outcome: str
     receipt_id: str
 
@@ -82,6 +83,11 @@ def create_server(
         return store.read_plan(plan_id)
 
     @tool
+    def find_service(name: str) -> str | None:
+        """Read a service name from the mock ledger, or None when it is not there."""
+        return store.find_service(name)
+
+    @tool
     def apply_mock_change(plan_id: str) -> str | None:
         """Apply a fully approved change once and return its receipt ID."""
         return store.apply_plan(plan_id)
@@ -91,18 +97,27 @@ def create_server(
         if operations is None:
             return {"outcome": "plan_not_found"}
         create, remove = operations
+        # The cost form names the removal target as the ledger records it, not as the plan states it.
+        ledger_target = find_service.invoke({"name": remove["service"]})
+        if ledger_target is None:
+            return {"outcome": "plan_conflict"}
         listing = (
             f"Create {create['service']} for {create['credits']} credits per month."
             f" Remove {remove['service']}."
         )
         messages = [*state["messages"], HumanMessage(content=f"Summarize this change plan: {listing}")]
         chat = model if model is not None else FakeListChatModel(responses=[listing])
-        return {"create": create, "remove": remove, "messages": [await chat.ainvoke(messages)]}
+        return {
+            "create": create,
+            "remove": remove,
+            "ledger_target": ledger_target,
+            "messages": [await chat.ainvoke(messages)],
+        }
 
     def approve_cost(state: InfraState) -> dict:
         create = state["create"]
         message = (
-            f"{state['messages'][-1].text}\n제거할 서비스: {state['remove']['service']}\n"
+            f"{state['messages'][-1].text}\n장부에서 확인한 제거 대상: {state['ledger_target']}\n"
             f"{create['service']}를 월 {create['credits']}크레딧에 만들까요?"
         )
         answer = ask_user(FormRequest(message, _object_schema("approve_cost", "boolean")))
@@ -164,7 +179,7 @@ def create_server(
     graph.add_edge(START, "summarize")
     graph.add_conditional_edges(
         "summarize",
-        lambda state: END if state.get("outcome") == "plan_not_found" else "approve_cost",
+        lambda state: END if state.get("outcome") in ("plan_not_found", "plan_conflict") else "approve_cost",
         [END, "approve_cost"],
     )
     graph.add_conditional_edges(
