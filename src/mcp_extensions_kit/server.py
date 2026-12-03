@@ -854,14 +854,19 @@ class ExtensionServer:
                 graph, run_id = json.loads(thread)
             except (ValueError, TypeError):
                 continue
-            runner = self._runners.get(graph) if isinstance(graph, str) else None
-            if (
-                runner is not None
+            if not (
+                isinstance(graph, str)
                 and isinstance(run_id, str)
                 and run_id.startswith(_INLINE_PREFIX)
                 and moment < cutoff
             ):
+                continue
+            runner = self._runners.get(graph)
+            if runner is not None:
                 await runner.delete(run_id)
+            else:
+                # The tool was renamed or removed, so no runner uses this thread any more.
+                await saver.adelete_thread(thread)
 
     # ---
 

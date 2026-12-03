@@ -1828,6 +1828,32 @@ def test_abandoned_inline_runs_are_cleaned_up_after_a_restart(tmp_path):
     anyio.run(main)
 
 
+def test_abandoned_inline_runs_are_cleaned_up_after_the_tool_is_renamed(tmp_path):
+    def ask_node(state):
+        answer = ask_user(FormRequest("Name?", NAME_FORM))
+        return {"name": str(answer.accepted)}
+
+    def deploy(clock: Clock, name: str) -> ExtensionServer:
+        server = ExtensionServer("s", keys=KEYS, data_dir=tmp_path / "d", public_url=BASE, clock=clock)
+        builder = StateGraph(GState)
+        builder.add_node("n", ask_node)
+        builder.add_edge(START, "n")
+        builder.add_edge("n", END)
+        server.graph_tool(name, builder, description="d", input_schema={"type": "object"}, task=False)
+        return server
+
+    async def main():
+        clock = Clock()
+        async with serving(deploy(clock, "ask")) as rpc:
+            assert (await rpc.ok("ask"))["resultType"] == "input_required"  # nobody answers
+        assert checkpoint_rows(tmp_path, "d") > 0
+        clock.now += server_module._INLINE_RUN_TTL + server_module._TOKEN_GRACE + 10
+        async with serving(deploy(clock, "ask_v2")):
+            assert checkpoint_rows(tmp_path, "d") == 0, "deleted although no tool has the old name"
+
+    anyio.run(main)
+
+
 def test_inline_graph_answer_is_gone_after_the_run_expires(tmp_path):
     async def main():
         clock = Clock()
