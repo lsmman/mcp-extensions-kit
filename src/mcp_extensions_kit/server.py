@@ -1022,7 +1022,7 @@ class ExtensionServer:
 
     def _checked(self, name: str, result: JSON) -> JSON:
         """Every tools/call result is validated here, so the SDK never has to log a pydantic error."""
-        if result.get("resultType") not in ("complete", None) and result.get("resultType") != "complete":
+        if result.get("resultType") not in ("complete", None):
             return result  # input_required and upload_required are built by this module and files.py
         try:
             types.CallToolResult.model_validate(result, by_name=False)
