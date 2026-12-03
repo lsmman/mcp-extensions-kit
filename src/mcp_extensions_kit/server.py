@@ -471,6 +471,17 @@ class _SkillsGetParams(_StrictParams):
 
 
 class ExtensionServer:
+    """Create an MCP extension server with a required non-empty `name`.
+
+    Pass `keys` as a non-empty sequence of distinct 32-byte keys for sealing and
+    opening state. The first key seals new state. Pass `data_dir` for the SQLite
+    databases and default file storage, and `public_url` for the client-facing
+    base URL used to build file links. Use HTTPS except on loopback hosts.
+
+    Raises `ValueError` for an invalid name, keys, or URL, and `OSError` if the
+    data directory cannot be created or configured.
+    """
+
     def __init__(
         self,
         name: str,
@@ -586,6 +597,21 @@ class ExtensionServer:
         graph_version: str | None = None,
         annotations: Any = None,
     ) -> None:
+        """Register a LangGraph builder as a tool before calling `asgi_app()`.
+
+        `to_input` converts a copy of the tool arguments to the graph input.
+        `to_result` converts the final graph output to a complete MCP tool
+        result dict with a `content` list. The default returns the output as JSON
+        text and structured content. Supply `to_result` if the output does not
+        serialize to a JSON object. With `task=True`, clients that
+        declare Tasks get a Task. Other calls run inline. A node can run again
+        from its start when the graph resumes after an interruption.
+
+        Raises `RuntimeError` after app creation, `TypeError` for a non-boolean
+        `task` or a builder that is not a `StateGraph`, and `ValueError` for an
+        invalid or duplicate name, invalid registration options, or a graph
+        that fails to compile.
+        """
         self._check_new(name)
         _check_graph_version(graph_version)
         if not isinstance(task, bool):
@@ -612,6 +638,16 @@ class ExtensionServer:
         host: str = "127.0.0.1",
         transport_security: TransportSecuritySettings | None = None,
     ) -> Starlette:
+        """Build the Starlette app once per server, after registering tools.
+
+        Supply `auth` and `token_verifier` together if either `host` or the host
+        in `public_url` is outside loopback (`127.0.0.1`, `localhost`, or `::1`).
+        Authentication is optional when both hosts are on loopback.
+
+        Raises `ValueError` for missing or incomplete authentication settings
+        or disabled DNS rebinding protection. Raises `RuntimeError` if the
+        server has already been built.
+        """
         if (auth is None) != (token_verifier is None):
             raise ValueError("auth and token_verifier must be given together")
         authenticated = auth is not None
@@ -986,7 +1022,7 @@ class ExtensionServer:
 
     def _checked(self, name: str, result: JSON) -> JSON:
         """Every tools/call result is validated here, so the SDK never has to log a pydantic error."""
-        if result.get("resultType") not in ("complete", None) and result.get("resultType") != "complete":
+        if result.get("resultType") not in ("complete", None):
             return result  # input_required and upload_required are built by this module and files.py
         try:
             types.CallToolResult.model_validate(result, by_name=False)
