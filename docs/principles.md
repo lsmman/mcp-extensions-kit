@@ -78,7 +78,7 @@
 새 공개 API는 **사용하는 코드를 먼저 써 보고** 설계합니다. 실제 사용 사례와 작동하는 시제품으로 확인한 뒤 공개합니다. 지원한다고 적은 환경은 시험하고, 공개 API에는 예제, 발생할 수 있는 오류, 주의할 점을 적습니다.
 
 - **확인할 질문:** 실제로 누가 어떤 서버를 만들 때 필요한가요? 예제를 실행해 봤나요? 시험하지 않은 환경을 지원한다고 적지는 않았나요?
-- **현재:** 테스트 1,461개와 실행할 수 있는 데모가 있습니다. 하지만 `ExtensionServer`, `graph_tool()`, `asgi_app()`에는 docstring이 없고([#74](https://github.com/lsmman/mcp-extensions-kit/issues/74)), 사용자에게 타입 정보도 제공하지 않습니다([#8](https://github.com/lsmman/mcp-extensions-kit/issues/8)).
+- **현재:** 자동 테스트와 실행할 수 있는 데모가 있습니다. 하지만 `ExtensionServer`, `graph_tool()`, `asgi_app()`에는 docstring이 없고([#74](https://github.com/lsmman/mcp-extensions-kit/issues/74)), 사용자에게 타입 정보도 제공하지 않습니다([#8](https://github.com/lsmman/mcp-extensions-kit/issues/8)).
 - **근거:** [MCP 설계 원칙](#mcp)의 "Demonstration over deliberation", [Bloch](#bloch)의 "Write to Your API Early and Often"과 "Document Religiously", [Rust API 지침](#rust)의 C-EXAMPLE과 C-FAILURE
 
 ## 원칙이 서로 부딪힐 때

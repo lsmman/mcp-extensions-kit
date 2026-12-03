@@ -16,7 +16,7 @@ A Python library and framework for building MCP servers with Skills, Tasks, Elic
 | **Skills over MCP** | Serve `SKILL.md` and its supporting files from a folder. Clients can check each file against its size and SHA-256 hash. |
 | **Elicitation** | Ask before a payment or deletion, and use each approval only once. |
 | **Tasks** | Run LangGraph work in the background, ask questions along the way, and resume after a crash. |
-| **File Uploads** | Transfer files through separate URLs, outside the model's conversation. The tool runs only after its files pass size and hash checks. |
+| **File Uploads** | Transfer files through separate URLs, outside the model's conversation. The tool runs only after each file's size matches the declared size; its SHA-256 is compared with the client's file only when the client sends a `digest`. |
 
 This is v0.1. It runs on a single server, isn't on PyPI yet, and hasn't been tested with Claude or other real MCP clients. Read the [limitations](#limitations) before you use it.
 
@@ -194,7 +194,7 @@ from mcp_extensions_kit import FileSpec, OutputFile
     files={"file": FileSpec(("text/csv",), max_size=10_000_000)},
 )
 async def summarize_csv(call: ToolCall) -> ToolOutput:
-    data = call.files["file"].data          # contents whose size and hash have been checked
+    data = call.files["file"].data          # size checked; SHA-256 checked if a digest was sent
     source = StringIO(data.decode("utf-8", "replace"), newline="")
     previous_limit = csv.field_size_limit()
     csv.field_size_limit(max(previous_limit, len(data)))
@@ -212,7 +212,7 @@ The count excludes the header and treats a quoted field with embedded line break
 The example temporarily raises the CSV field size limit when the upload exceeds it.
 The limit is shared across threads, so coordinate access if other threads parse CSV.
 
-If a non-empty file needs uploading, the first call returns `upload_required` with an upload URL, and the tool has not run yet. After uploading, the client calls the same tool with the original arguments and the `requestState` from the first response. The library checks the stored file's size and SHA-256 hash, then runs the tool once. If all submitted files are empty, the tool receives empty bytes and runs on the first call. Clients download returned files from separate URLs.
+If a non-empty file needs uploading, the first call returns `upload_required` with an upload URL, and the tool has not run yet. After uploading, the client calls the same tool with the original arguments and the `requestState` from the first response. The library checks that the stored file has the declared size and that the bytes it reads match the SHA-256 recorded when the file was stored, then runs the tool once. It compares the file's SHA-256 with the file the client meant to send only when the client sends a `digest` in the file metadata. To make that comparison mandatory, use `FileSpec(..., require_digest=True)`: requests without a `digest` are then rejected. If all submitted files are empty, the tool receives empty bytes and runs on the first call. Clients download returned files from separate URLs.
 
 `accept` checks only the file type the client reports. Your tool still needs to check what's in the file.
 

@@ -16,7 +16,7 @@ Skills, Tasks, Elicitation, File Uploads를 지원하는 MCP 서버를 만들 �
 | **Skills over MCP** | 폴더에 있는 `SKILL.md`와 참고 파일을 제공합니다. 클라이언트는 크기와 SHA-256으로 각 파일을 확인할 수 있습니다. |
 | **Elicitation** | 결제하거나 삭제하기 전에 사용자에게 묻고, 승인 하나를 한 번만 사용합니다. |
 | **Tasks** | LangGraph 작업을 백그라운드에서 실행하고, 중간에 질문하고, 서버가 갑자기 꺼져도 이어서 실행합니다. |
-| **File Uploads** | 모델의 대화에 파일을 넣지 않고 별도 주소로 주고받습니다. 크기와 해시를 확인한 뒤에만 도구를 실행합니다. |
+| **File Uploads** | 모델의 대화에 파일을 넣지 않고 별도 주소로 주고받습니다. 파일 크기가 선언한 크기와 같을 때만 도구를 실행합니다. 클라이언트가 보낸 파일과의 SHA-256 대조는 클라이언트가 `digest`를 보낼 때만 합니다. |
 
 현재 버전은 v0.1입니다. 서버 한 대에서만 쓸 수 있고 아직 PyPI에 없습니다. Claude 같은 실제 MCP 클라이언트로도 시험하지 않았습니다. 사용하기 전에 [한계](#한계)를 확인하세요.
 
@@ -194,7 +194,7 @@ from mcp_extensions_kit import FileSpec, OutputFile
     files={"file": FileSpec(("text/csv",), max_size=10_000_000)},
 )
 async def summarize_csv(call: ToolCall) -> ToolOutput:
-    data = call.files["file"].data          # 크기와 해시를 확인한 파일 내용
+    data = call.files["file"].data          # 크기 확인, digest를 보냈으면 SHA-256도 확인
     source = StringIO(data.decode("utf-8", "replace"), newline="")
     previous_limit = csv.field_size_limit()
     csv.field_size_limit(max(previous_limit, len(data)))
@@ -212,7 +212,7 @@ async def summarize_csv(call: ToolCall) -> ToolOutput:
 업로드 크기가 CSV 필드 크기 제한보다 크면 예제는 파싱하는 동안 제한을 높입니다.
 이 제한은 스레드 간에 공유되므로 다른 스레드에서도 CSV를 파싱한다면 접근을 조율해야 합니다.
 
-비어 있지 않은 파일을 올려야 하면 첫 호출은 `upload_required`와 업로드 주소를 반환하며, 도구는 아직 실행되지 않은 상태입니다. 클라이언트는 파일을 올린 뒤 처음과 같은 인자로 도구를 다시 호출하면서 첫 응답의 `requestState`를 함께 보냅니다. 라이브러리는 저장된 파일의 크기와 SHA-256을 확인하고 도구를 한 번 실행합니다. 전달한 파일이 모두 비어 있으면 도구가 빈 바이트를 받아 첫 호출에 실행됩니다. 도구가 반환한 파일은 별도 주소에서 받습니다.
+비어 있지 않은 파일을 올려야 하면 첫 호출은 `upload_required`와 업로드 주소를 반환하며, 도구는 아직 실행되지 않은 상태입니다. 클라이언트는 파일을 올린 뒤 처음과 같은 인자로 도구를 다시 호출하면서 첫 응답의 `requestState`를 함께 보냅니다. 라이브러리는 저장된 파일의 크기가 선언한 크기와 같은지, 읽은 내용이 저장할 때 기록한 SHA-256과 같은지 확인하고 도구를 한 번 실행합니다. 클라이언트가 보내려던 파일과의 SHA-256 대조는 클라이언트가 파일 메타데이터에 `digest`를 넣을 때만 합니다. 이 대조를 필수로 하려면 `FileSpec(..., require_digest=True)`를 쓰세요. `digest` 없는 요청은 거부됩니다. 전달한 파일이 모두 비어 있으면 도구가 빈 바이트를 받아 첫 호출에 실행됩니다. 도구가 반환한 파일은 별도 주소에서 받습니다.
 
 `accept`는 클라이언트가 알려 준 파일 종류만 확인합니다. 파일 내용은 도구에서 확인해야 합니다.
 
