@@ -101,25 +101,38 @@ def _looks_secret(text: str) -> bool:
 # --- String formats --------------------------------------------------------------------------
 
 _EMAIL_LOCAL = re.compile(r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*")
+# RFC 5321 qtextSMTP and quoted-pairSMTP.
+_EMAIL_QUOTED_LOCAL = re.compile(r'"(?:[\x20-\x21\x23-\x5b\x5d-\x7e]|\\[\x20-\x7e])*"')
 _DNS_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 _DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
 _TIME = re.compile(r"([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?(?:[Zz]|[+-]([0-9]{2}):([0-9]{2}))")
-_URI_CHARS = re.compile(r"(?:[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})+")
+_URI_CHARS = re.compile(r"(?:[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})*")
 _URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
+_URI_AUTHORITY_END = re.compile(r"[/#?]")
+_URI_AUTHORITY = re.compile(r"(?:[^@]*@)?(?:\[[^\[\]@]*\]|[^:\[\]@]*)(?::[0-9]*)?")
 
 
 def _valid_email(value: str) -> bool:
-    local, sep, domain = value.partition("@")
-    if not sep or len(local) > 64 or len(value) > 254 or not _EMAIL_LOCAL.fullmatch(local):
+    local, sep, domain = value.rpartition("@")
+    if not sep or len(local) > 64 or len(value) > 254:
+        return False
+    if not (_EMAIL_LOCAL.fullmatch(local) or _EMAIL_QUOTED_LOCAL.fullmatch(local)):
         return False
     labels = domain.split(".")
     return len(labels) >= 2 and all(_DNS_LABEL.fullmatch(label) for label in labels)
 
 
 def _valid_uri(value: str) -> bool:
-    """An absolute URI (RFC 3986 characters only, with a scheme)."""
+    """Check the URI scheme, character set and authority port syntax."""
     match = _URI_SCHEME.match(value)
-    return bool(match) and len(value) > match.end() and bool(_URI_CHARS.fullmatch(value, match.end() - 1))
+    if match is None or not _URI_CHARS.fullmatch(value, match.end()):
+        return False
+    remainder = value[match.end():]
+    if not remainder.startswith("//"):
+        return True
+    # RFC 3986 allows an empty port and limits a nonempty one to decimal digits.
+    authority = _URI_AUTHORITY_END.split(remainder[2:], maxsplit=1)[0]
+    return bool(_URI_AUTHORITY.fullmatch(authority))
 
 
 def _valid_date(value: str) -> bool:
