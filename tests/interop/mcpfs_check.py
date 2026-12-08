@@ -6,8 +6,9 @@ Linux only. Needs /dev/fuse, fusermount3 and a built `mcpfs-fusefs` binary:
 
 It starts the demo server, the three example servers and tests/interop/plain_server.py, mounts
 each one, and checks the listing, every skill file, search, tool help and tool calls. Tools that
-need a question, an upload or a task have no filesystem mapping in mcpfs; the check expects those
-calls to fail and prints how they fail. Exits 1 if any check fails.
+ask the user a question or need an uploaded file have no filesystem mapping in mcpfs; the check
+expects those calls to fail and prints how they fail. mcpfs does not declare the Tasks extension,
+so task tools run inside the call. Exits 1 if any check fails.
 
 With --without-skills it runs only plain_server.py with no skills. mcpfs 48b359f stops with a panic
 when a server declares the Skills extension with no settings (`{}`, which the extension allows), so
@@ -44,8 +45,8 @@ class Server:
     skills_dir: Path | None
     # Tools that run in one call: name -> list of (argv, stdin, expected exit code, expected stdout).
     plain: dict[str, list[tuple[list[str], str | None, int, str]]] = field(default_factory=dict)
-    # Tools that need a question, an upload or a task: name -> arguments that pass the schema.
-    unmapped: dict[str, dict] = field(default_factory=dict)
+    # Tools mcpfs cannot complete: name -> (arguments, text the failure must contain).
+    unmapped: dict[str, tuple[dict, str]] = field(default_factory=dict)
 
 
 def free_port() -> int:
@@ -99,6 +100,17 @@ def plain_server(work: Path, with_skills: bool) -> Server:
     )
 
 
+# mcpfs declares no elicitation support, so a tool that asks the user is refused before it runs.
+NO_ELICITATION = "-32021"
+# mcpfs cannot attach a file, so the required file argument is missing.
+NO_FILE = "Invalid arguments at /."
+
+
+def compact(value: object) -> str:
+    """How mcpfs prints structuredContent by default."""
+    return json.dumps(value, separators=(",", ":")) + "\n"
+
+
 def servers(work: Path) -> list[Server]:
     found = '"isError":true'
     result = []
@@ -112,16 +124,32 @@ def servers(work: Path) -> list[Server]:
             port,
             ROOT / "examples" / "skills",
             unmapped={
-                "delete_project": {"name": "alpha"},
-                "summarize_csv": {},
-                "plan_article": {"topic": "MCP"},
+                "delete_project": ({"name": "alpha"}, NO_ELICITATION),
+                "summarize_csv": ({}, NO_FILE),
+                "plan_article": ({"topic": "MCP"}, NO_ELICITATION),
             },
         )
     )
-    for name, tool, field_name, plain_tool, task_tool, task_field in [
-        ("infra", "import_plan", "receipt_id", "export_receipt", "apply_plan", "plan_id"),
-        ("docs", "import_allocation", "statement_id", "export_statement", "issue_allocation", "document_id"),
-        ("research", "import_accounts", "report_id", "export_report", "research_accounts", "list_id"),
+    for name, tool, field_name, plain_tool, task_tool, task_field, outcome in [
+        ("infra", "import_plan", "receipt_id", "export_receipt", "apply_plan", "plan_id", "plan_not_found"),
+        (
+            "docs",
+            "import_allocation",
+            "statement_id",
+            "export_statement",
+            "issue_allocation",
+            "document_id",
+            "document_not_found",
+        ),
+        (
+            "research",
+            "import_accounts",
+            "report_id",
+            "export_report",
+            "research_accounts",
+            "list_id",
+            "list_not_found",
+        ),
     ]:
         port = free_port()
         data = work / f"{name}-data"
@@ -138,15 +166,21 @@ def servers(work: Path) -> list[Server]:
                 },
                 port,
                 ROOT / "examples" / name / "skills",
-                # An unknown ID is the only call that runs without an earlier upload. The tool
-                # answers with isError, which mcpfs prints as JSON and turns into exit code 1.
+                # Without an earlier upload, an unknown ID is the only input these tools can get.
+                # The export tool answers with isError, which mcpfs prints as JSON with exit code 1.
+                # mcpfs does not declare the Tasks extension, so the task tool runs its graph inside
+                # the call and returns at once, before its first question.
                 plain={
                     plain_tool: [
                         ([f"--{field_name}", "missing"], None, 1, found),
                         ([], json.dumps({field_name: "missing"}), 1, found),
-                    ]
+                    ],
+                    task_tool: [
+                        ([f"--{task_field}", "missing"], None, 0, compact({"outcome": outcome})),
+                        ([], json.dumps({task_field: "missing"}), 0, compact({"outcome": outcome})),
+                    ],
                 },
-                unmapped={tool: {}, task_tool: {task_field: "missing"}},
+                unmapped={tool: ({}, NO_FILE)},
             )
         )
     result.append(plain_server(work, with_skills=True))
@@ -280,10 +314,11 @@ def check_tools(c: Checker, server: Server, mount: Path) -> None:
             got = f"exit {done.returncode}, stdout {done.stdout!r}, stderr {done.stderr!r}"
             c.check(ok, f"{tool} {how}", got)
 
-    for tool, arguments in server.unmapped.items():
+    for tool, (arguments, reason) in server.unmapped.items():
         done = run([str(mount / "tools" / tool)], json.dumps(arguments))
         print(f"  no mapping: {tool} -> exit {done.returncode}: {(done.stdout + done.stderr).strip()[:300]}")
-        c.check(done.returncode != 0, f"{tool} fails instead of pretending to finish")
+        ok = done.returncode != 0 and reason in done.stdout + done.stderr
+        c.check(ok, f"{tool} fails with {reason!r} instead of pretending to finish")
 
 
 def main() -> int:
