@@ -29,6 +29,42 @@ jobs:
       - run: uv run --locked pytest
       - run: uv run --locked ruff check .
 
+  # Mount the kit's servers with a real third-party client, openai/mcpfs, over Linux FUSE.
+  # Not part of the CI aggregate below: it builds an external Rust project, so it reports
+  # on its own and does not block merges.
+  mcpfs:
+    name: mcpfs interop
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MCPFS_SHA: 48b359f59fb58b7d679594d42dadaa205fd2e62c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: openai/mcpfs
+          ref: ${{ env.MCPFS_SHA }}
+          path: .mcpfs
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fuse3 pkg-config libssl-dev
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .mcpfs/target
+          key: mcpfs-${{ runner.os }}-${{ env.MCPFS_SHA }}
+      - run: cargo build --workspace --locked --release
+        working-directory: .mcpfs
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      - run: uv run --locked python tests/interop/mcpfs_check.py --mcpfs .mcpfs/target/release/mcpfs-fusefs
+
   # The only check branch protection needs, so the matrix can change freely.
   # It must always run: GitHub counts a skipped required check as passed.
   ci:
