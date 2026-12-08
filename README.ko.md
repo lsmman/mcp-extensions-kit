@@ -18,7 +18,7 @@ Skills, Tasks, Elicitation, File Uploads를 지원하는 MCP 서버를 만들 �
 | **Tasks** | LangGraph 작업을 백그라운드에서 실행하고, 중간에 질문하고, 서버가 갑자기 꺼져도 이어서 실행합니다. |
 | **File Uploads** | 모델의 대화에 파일을 넣지 않고 별도 주소로 주고받습니다. 파일 크기가 선언한 크기와 같을 때만 도구를 실행합니다. 클라이언트가 보낸 파일과의 SHA-256 대조는 클라이언트가 `digest`를 보낼 때만 합니다. |
 
-현재 버전은 v0.1입니다. 서버 한 대에서만 쓸 수 있고 아직 PyPI에 없습니다. Claude 같은 실제 MCP 클라이언트로도 시험하지 않았습니다. 사용하기 전에 [한계](#한계)를 확인하세요.
+현재 버전은 v0.1입니다. 서버 한 대에서만 쓸 수 있고 아직 PyPI에 없습니다. 실제 MCP 클라이언트 중에서는 [openai/mcpfs](#mcpfs로-시험한-결과)로만 시험했고, Claude로는 시험하지 않았습니다. 사용하기 전에 [한계](#한계)를 확인하세요.
 
 ## 왜 만들었나
 
@@ -321,10 +321,25 @@ uv run pytest
 uv run ruff check .
 ```
 
+### mcpfs로 시험한 결과
+
+[openai/mcpfs](https://github.com/openai/mcpfs)는 MCP 서버를 읽기 전용 Linux 파일 시스템으로 마운트합니다. CI의 `mcpfs interop` 작업은 mcpfs를 `48b359f` 커밋으로 빌드하고 데모 서버, `examples/`의 서버 세 개, 일반 도구 두 개와 생성한 스킬 53개가 있는 작은 서버([`tests/interop`](tests/interop))를 마운트합니다. 이 작업은 Ubuntu에서만 실행하며 필수 검사인 `CI`에는 포함하지 않습니다.
+
+동작하는 것:
+
+- Streamable HTTP를 통한 `server/discover`, 그리고 `skills/`, `resources/`, `tools/`, `search` 목록
+- Skills: 모든 스킬 파일이 열리고, mcpfs의 SHA-256·크기 검사를 통과하며, 원본 파일과 바이트가 같습니다. 바이너리 파일, 하위 폴더에 있는 스킬, `skills/list`와 `resources/list`가 여러 페이지로 나눠 반환하는 목록도 포함합니다.
+- 도구: `--help`가 각 스키마를 보여 주고, `search`가 도구와 스킬을 찾습니다. 일반 도구는 이름 있는 옵션, JSON 인자, 표준 입력의 JSON 모두에서 예상한 텍스트나 JSON을 반환합니다. `isError`인 결과는 종료 코드 1로 끝납니다.
+- Task 도구: mcpfs가 Tasks 확장을 선언하지 않으므로 요청 안에서 실행되고, 그래프가 질문 없이 끝나면 결과를 반환합니다.
+
+mcpfs가 설계상 하지 못하는 것: 질문에 답하기(Elicitation)와 파일 업로드. 사용자에게 묻는 도구는 mcpfs가 Elicitation 지원을 선언하지 않으므로 오류 `-32021`로 실패합니다. 파일이 필요한 도구는 mcpfs가 파일을 붙일 수 없으므로 `Invalid arguments`로 실패합니다.
+
+`48b359f`의 mcpfs는 서버가 Skills 확장을 `{}`로 선언하면 panic으로 멈춥니다. 확장 스펙은 이를 허용하므로(`directoryRead`는 선택 항목) `skills_dir`를 쓰는 모든 서버에서 이 문제가 생깁니다. 그래서 CI 작업은 먼저 공개된 그대로의 mcpfs로 스킬 없는 서버를 확인하고, [openai/mcpfs#2](https://github.com/openai/mcpfs/pull/2)에서 제안한 한 줄 수정을 적용한 뒤 모든 서버를 확인합니다.
+
 ## 한계
 
 - **서버 한 대에서만 쓸 수 있습니다.** 데이터는 SQLite와 로컬 파일에 저장하며, LangGraph의 SQLite 체크포인터는 아직 바꿀 수 없습니다.
-- **실제 클라이언트로 시험하지 않았습니다.** Claude에서 파일을 주고받으려면 서버를 Claude Directory에 등록하고 파일 호스트도 승인받아야 합니다.
+- **Claude로 시험하지 않았습니다.** 지금까지 시험한 실제 클라이언트는 [mcpfs](#mcpfs로-시험한-결과)뿐이며, mcpfs는 Elicitation과 File Uploads를 지원하지 않습니다. Claude에서 파일을 주고받으려면 서버를 Claude Directory에 등록하고 파일 호스트도 승인받아야 합니다.
 - **File Uploads는 바뀔 수 있습니다.** 이 MCP 확장은 아직 실험 단계의 초안입니다.
 - **사용량과 재시도 횟수에 제한이 없습니다.** 사용자는 Task와 업로드를 계속 만들 수 있습니다. 서버를 계속 종료시키는 작업도 만료될 때까지 다시 실행될 수 있습니다.
 - **아직 지원하지 않는 기능:** inline 파일, 파일 배열, Task 상태 알림, `dynamic` 스킬

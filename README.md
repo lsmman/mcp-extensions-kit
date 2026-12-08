@@ -18,7 +18,7 @@ A Python library and framework for building MCP servers with Skills, Tasks, Elic
 | **Tasks** | Run LangGraph work in the background, ask questions along the way, and resume after a crash. |
 | **File Uploads** | Transfer files through separate URLs, outside the model's conversation. The tool runs only after each file's size matches the declared size; its SHA-256 is compared with the client's file only when the client sends a `digest`. |
 
-This is v0.1. It runs on a single server, isn't on PyPI yet, and hasn't been tested with Claude or other real MCP clients. Read the [limitations](#limitations) before you use it.
+This is v0.1. It runs on a single server and isn't on PyPI yet. It has been tested with one real MCP client, [openai/mcpfs](#tested-with-mcpfs), but not with Claude. Read the [limitations](#limitations) before you use it.
 
 ## Why we built it
 
@@ -323,10 +323,25 @@ uv run pytest
 uv run ruff check .
 ```
 
+### Tested with mcpfs
+
+[openai/mcpfs](https://github.com/openai/mcpfs) mounts MCP servers as a read-only Linux filesystem. The `mcpfs interop` CI job builds it at commit `48b359f` and mounts the demo server, the three servers under `examples/`, and a small server with two plain tools and 53 generated skills ([`tests/interop`](tests/interop)). The job runs on Ubuntu only and is not part of the required `CI` check.
+
+What works:
+
+- `server/discover` over Streamable HTTP, and the listing of `skills/`, `resources/`, `tools/` and `search`.
+- Skills: every skill file opens, passes mcpfs's SHA-256 and size check, and has the same bytes as the source file. This includes a binary file, a nested skill, and catalogs that `skills/list` and `resources/list` return over several pages.
+- Tools: `--help` shows each schema, `search` finds tools and skills, and plain tools return the expected text or JSON with named options, a JSON argument and JSON on stdin. A tool result with `isError` exits with status 1.
+- Task tools: mcpfs does not declare the Tasks extension, so these run inside the call and return their result if the graph finishes without asking a question.
+
+What mcpfs cannot do, by design: answer questions (Elicitation) or upload files. A tool that asks the user fails with error `-32021` because mcpfs declares no elicitation support. A tool that needs a file fails with `Invalid arguments` because mcpfs cannot attach one.
+
+mcpfs at `48b359f` stops with a panic when a server declares the Skills extension as `{}`. The extension allows this (`directoryRead` is optional), so every server with `skills_dir` hits it. The CI job therefore first checks a server without skills on mcpfs as published, then applies the one-line fix proposed in [openai/mcpfs#2](https://github.com/openai/mcpfs/pull/2) and checks every server.
+
 ## Limitations
 
 - **One server only.** Data is stored in SQLite and local files, and you can't replace LangGraph's SQLite checkpointer yet.
-- **Not tested with real clients.** To transfer files in Claude, your server also has to be listed in the Claude Directory, and its file host has to be approved.
+- **Not tested with Claude.** The only real client tested so far is [mcpfs](#tested-with-mcpfs), which supports neither Elicitation nor File Uploads. To transfer files in Claude, your server also has to be listed in the Claude Directory, and its file host has to be approved.
 - **File Uploads may change.** The MCP extension is still an experimental draft.
 - **No usage or retry limits.** Users can create any number of tasks and uploads. A task that keeps crashing the server can run again until it expires.
 - **Not supported yet:** inline files, arrays of files, task status notifications and `dynamic` skills.
