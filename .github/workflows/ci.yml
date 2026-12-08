@@ -63,7 +63,19 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv sync --locked
-      - run: uv run --locked python tests/interop/mcpfs_check.py --mcpfs .mcpfs/target/release/mcpfs-fusefs
+      - name: Check a server without skills with mcpfs as published
+        run: uv run --locked python tests/interop/mcpfs_check.py --without-skills --mcpfs .mcpfs/target/release/mcpfs-fusefs
+      # mcpfs at this commit panics when a server declares the Skills extension as `{}`, which
+      # the extension allows. Apply the one-line fix proposed upstream in openai/mcpfs#2.
+      - name: Apply the openai/mcpfs#2 fix
+        working-directory: .mcpfs
+        run: |
+          sed -i 's/settings\["directoryRead"\]\.as_bool()/settings.get("directoryRead")?.as_bool()/' vfs/src/mcp.rs
+          git diff --exit-code --quiet && { echo "the fix did not apply"; exit 1; } || true
+          git diff
+          cargo build --workspace --locked --release
+      - name: Check every server with mcpfs
+        run: uv run --locked python tests/interop/mcpfs_check.py --mcpfs .mcpfs/target/release/mcpfs-fusefs
 
   # The only check branch protection needs, so the matrix can change freely.
   # It must always run: GitHub counts a skipped required check as passed.

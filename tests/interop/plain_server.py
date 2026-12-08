@@ -1,8 +1,8 @@
 """A kit server with plain tools only, for the mcpfs interop check.
 
 The demo and example servers have no tool that runs in one call without a question,
-an upload or a task. This server adds two, and serves skills from PLAIN_SKILLS_DIR so the
-check can use a catalog large enough to need more than one page.
+an upload or a task. This server adds two. If PLAIN_SKILLS_DIR is set, it also serves the
+skills there, so the check can use a catalog large enough to need more than one page.
 
     PLAIN_PORT=8770 PLAIN_SKILLS_DIR=/path/to/skills uv run python tests/interop/plain_server.py
 """
@@ -24,7 +24,7 @@ server = ExtensionServer(
     keys=[os.urandom(32)],
     data_dir=Path(tempfile.mkdtemp(prefix="mcp-kit-plain-")),
     public_url=f"http://127.0.0.1:{PORT}",
-    skills_dir=Path(os.environ["PLAIN_SKILLS_DIR"]),
+    skills_dir=os.environ.get("PLAIN_SKILLS_DIR") or None,
 )
 
 

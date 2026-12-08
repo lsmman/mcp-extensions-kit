@@ -8,6 +8,10 @@ It starts the demo server, the three example servers and tests/interop/plain_ser
 each one, and checks the listing, every skill file, search, tool help and tool calls. Tools that
 need a question, an upload or a task have no filesystem mapping in mcpfs; the check expects those
 calls to fail and prints how they fail. Exits 1 if any check fails.
+
+With --without-skills it runs only plain_server.py with no skills. mcpfs 48b359f stops with a panic
+when a server declares the Skills extension with no settings (`{}`, which the extension allows), so
+that is the only kit server the unchanged build can mount. See openai/mcpfs#2.
 """
 
 from __future__ import annotations
@@ -37,7 +41,7 @@ class Server:
     command: list[str]
     env: dict[str, str]
     port: int
-    skills_dir: Path
+    skills_dir: Path | None
     # Tools that run in one call: name -> list of (argv, stdin, expected exit code, expected stdout).
     plain: dict[str, list[tuple[list[str], str | None, int, str]]] = field(default_factory=dict)
     # Tools that need a question, an upload or a task: name -> arguments that pass the schema.
@@ -65,9 +69,37 @@ def make_skills(root: Path) -> None:
     (root / "skill-01" / "assets" / "logo.bin").write_bytes(bytes(range(256)) * 4)
 
 
+def plain_server(work: Path, with_skills: bool) -> Server:
+    env = {}
+    skills_dir = None
+    if with_skills:
+        skills_dir = work / "plain-skills"
+        make_skills(skills_dir)
+        env["PLAIN_SKILLS_DIR"] = str(skills_dir)
+    port = free_port()
+    return Server(
+        "plain",
+        [sys.executable, "tests/interop/plain_server.py"],
+        {**env, "PLAIN_PORT": str(port)},
+        port,
+        skills_dir,
+        plain={
+            "greet": [
+                (["--name", "Ada"], None, 0, "Hello, Ada!"),
+                (["--name=007", "--times", "2", "--loud", "true"], None, 0, "HELLO, 007!\nHELLO, 007!"),
+                ([], '{"name": "Ada", "times": 2}', 0, "Hello, Ada!\nHello, Ada!"),
+                (['{"name": "Bo"}'], None, 0, "Hello, Bo!"),
+            ],
+            "add": [
+                (["--a", "2", "--b", "3.5"], None, 0, '{"sum":5.5}\n'),
+                ([], '{"a": 1, "b": 2}', 0, '{"sum":3}\n'),
+                (["--pretty", "--a", "1", "--b", "1"], None, 0, '{\n  "sum": 2\n}\n'),
+            ],
+        },
+    )
+
+
 def servers(work: Path) -> list[Server]:
-    plain_skills = work / "plain-skills"
-    make_skills(plain_skills)
     found = '"isError":true'
     result = []
 
@@ -117,29 +149,7 @@ def servers(work: Path) -> list[Server]:
                 unmapped={tool: {}, task_tool: {task_field: "missing"}},
             )
         )
-    port = free_port()
-    result.append(
-        Server(
-            "plain",
-            [sys.executable, "tests/interop/plain_server.py"],
-            {"PLAIN_PORT": str(port), "PLAIN_SKILLS_DIR": str(plain_skills)},
-            port,
-            plain_skills,
-            plain={
-                "greet": [
-                    (["--name", "Ada"], None, 0, "Hello, Ada!"),
-                    (["--name=007", "--times", "2", "--loud", "true"], None, 0, "HELLO, 007!\nHELLO, 007!"),
-                    ([], '{"name": "Ada", "times": 2}', 0, "Hello, Ada!\nHello, Ada!"),
-                    (['{"name": "Bo"}'], None, 0, "Hello, Bo!"),
-                ],
-                "add": [
-                    (["--a", "2", "--b", "3.5"], None, 0, '{"sum":5.5}\n'),
-                    ([], '{"a": 1, "b": 2}', 0, '{"sum":3}\n'),
-                    (["--pretty", "--a", "1", "--b", "1"], None, 0, '{\n  "sum": 2\n}\n'),
-                ],
-            },
-        )
-    )
+    result.append(plain_server(work, with_skills=True))
     return result
 
 
@@ -206,11 +216,18 @@ def mounted_files(directory: Path) -> set[str]:
 def check_server(c: Checker, server: Server, mount: Path) -> None:
     root = sorted(os.listdir(mount))
     print(f"  ls: {' '.join(root)}")
-    c.check({"search", "skills", "tools"} <= set(root), "root has search, skills and tools")
+    if server.skills_dir is None:
+        c.check(set(root) == {"search", "tools"}, "root has search and tools")
+    else:
+        c.check({"search", "skills", "tools"} <= set(root), "root has search, skills and tools")
+        check_skills(c, server.skills_dir, mount)
+    check_tools(c, server, mount)
 
+
+def check_skills(c: Checker, skills_dir: Path, mount: Path) -> None:
     # Every skill file opens through mcpfs (which checks the advertised size and digest)
     # and has the same bytes as the file on disk.
-    expected = source_files(server.skills_dir)
+    expected = source_files(skills_dir)
     skills = mount / "skills"
     c.check(mounted_files(skills) == set(expected), f"skills/ lists the {len(expected)} source files")
     mismatched = []
@@ -229,6 +246,15 @@ def check_server(c: Checker, server: Server, mount: Path) -> None:
     resources = mount / "resources" / "skill"
     c.check(mounted_files(resources) == set(expected), "resources/skill/ lists the same files")
 
+    for rel in expected:
+        if rel.endswith("/SKILL.md"):
+            skill = rel.rsplit("/", 2)[-2]
+            found = run([str(mount / "search"), "--skills", skill]).stdout.split()
+            c.check(f"skills/{rel}" in found, f"search --skills {skill}", " ".join(found))
+            break
+
+
+def check_tools(c: Checker, server: Server, mount: Path) -> None:
     tools = sorted(os.listdir(mount / "tools"))
     print(f"  tools: {' '.join(tools)}")
     c.check(set(tools) == set(server.plain) | set(server.unmapped), "tools/ lists every tool")
@@ -242,12 +268,6 @@ def check_server(c: Checker, server: Server, mount: Path) -> None:
         missing = [name for name in names if name not in shown.stdout]
         ok = shown.returncode == 0 and not missing
         c.check(ok, f"{tool} --help shows the schema", f"missing {missing}")
-    for rel in expected:
-        if rel.endswith("/SKILL.md"):
-            skill = rel.rsplit("/", 2)[-2]
-            found = run([str(mount / "search"), "--skills", skill]).stdout.split()
-            c.check(f"skills/{rel}" in found, f"search --skills {skill}", " ".join(found))
-            break
 
     for tool, cases in server.plain.items():
         for argv, stdin, code, output in cases:
@@ -269,11 +289,14 @@ def check_server(c: Checker, server: Server, mount: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--mcpfs", required=True, help="path to the mcpfs-fusefs binary")
-    mcpfs = str(Path(parser.parse_args().mcpfs).resolve())
+    parser.add_argument("--without-skills", action="store_true", help="run only the plain server, no skills")
+    args = parser.parse_args()
+    mcpfs = str(Path(args.mcpfs).resolve())
     c = Checker()
     with ExitStack() as stack:
         work = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="mcpfs-check-")))
-        for server in servers(work):
+        chosen = [plain_server(work, with_skills=False)] if args.without_skills else servers(work)
+        for server in chosen:
             print(f"== {server.name}")
             child = subprocess.Popen(
                 server.command,
