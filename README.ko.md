@@ -18,7 +18,7 @@ Skills, Tasks, Elicitation, File Uploads를 지원하는 MCP 서버를 만들 �
 | **Tasks** | LangGraph 작업을 백그라운드에서 실행하고, 중간에 질문하고, 서버가 갑자기 꺼져도 이어서 실행합니다. |
 | **File Uploads** | 모델의 대화에 파일을 넣지 않고 별도 주소로 주고받습니다. 파일 크기가 선언한 크기와 같을 때만 도구를 실행합니다. 클라이언트가 보낸 파일과의 SHA-256 대조는 클라이언트가 `digest`를 보낼 때만 합니다. |
 
-현재 버전은 v0.1입니다. 서버 한 대에서만 쓸 수 있고 아직 PyPI에 없습니다. 실제 MCP 클라이언트 중에서는 [openai/mcpfs](#mcpfs로-시험한-결과)로만 시험했고, Claude로는 시험하지 않았습니다. 사용하기 전에 [한계](#한계)를 확인하세요.
+현재 버전은 v0.1입니다. 서버 한 대에서만 쓸 수 있고 아직 PyPI에 없습니다. 실제 MCP 클라이언트 중에서는 [openai/mcpfs](#mcpfs로-시험한-결과)와 [MCP Inspector CLI](#mcp-inspector로-시험한-결과)로 시험했고, Claude로는 시험하지 않았습니다([클라이언트별 지원](#실제-클라이언트로-시험한-결과)). 사용하기 전에 [한계](#한계)를 확인하세요.
 
 ## 왜 만들었나
 
@@ -321,6 +321,19 @@ uv run pytest
 uv run ruff check .
 ```
 
+### 실제 클라이언트로 시험한 결과
+
+CI 작업 두 개가 실제 클라이언트로 데모 서버, `examples/`의 서버 세 개, 일반 도구 두 개와 생성한 스킬 53개가 있는 작은 서버([`tests/interop`](tests/interop))를 확인합니다. 두 작업 모두 Ubuntu에서만 실행하며 필수 검사인 `CI`에는 포함하지 않습니다.
+
+| 클라이언트 | Skills | Tasks | Elicitation | File Uploads |
+|---|---|---|---|---|
+| [MCP Inspector CLI](#mcp-inspector로-시험한-결과) 2.17.0 | 지원: `skills/list --verify`가 통과하고 모든 파일의 크기와 SHA-256을 확인함 | 지원: Task 도구가 Task를 반환하고 CLI가 `tasks/get`으로 확인함 | 미지원: CLI가 지원을 선언하지 않아 `-32021`로 실패 | 미지원: CLI가 파일을 붙일 수 없음 |
+| [openai/mcpfs](#mcpfs로-시험한-결과) `48b359f` | 지원: [openai/mcpfs#2](https://github.com/openai/mcpfs/pull/2) 수정을 적용한 경우 | 선언하지 않음: Task 도구가 요청 안에서 실행됨 | 미지원: `-32021`로 실패 | 미지원: mcpfs가 파일을 붙일 수 없음 |
+| MCP Inspector Web·TUI | 시험하지 않음 | 시험하지 않음 | 시험하지 않음 | 시험하지 않음 |
+| Claude Code, Claude | 시험하지 않음 | 시험하지 않음 | 시험하지 않음 | 시험하지 않음 |
+
+Inspector의 Web·TUI 클라이언트와 Claude는 사람이 화면에서 조작해야 하므로 아직 CI로 확인하지 않습니다.
+
 ### mcpfs로 시험한 결과
 
 [openai/mcpfs](https://github.com/openai/mcpfs)는 MCP 서버를 읽기 전용 Linux 파일 시스템으로 마운트합니다. CI의 `mcpfs interop` 작업은 mcpfs를 `48b359f` 커밋으로 빌드하고 데모 서버, `examples/`의 서버 세 개, 일반 도구 두 개와 생성한 스킬 53개가 있는 작은 서버([`tests/interop`](tests/interop))를 마운트합니다. 이 작업은 Ubuntu에서만 실행하며 필수 검사인 `CI`에는 포함하지 않습니다.
@@ -336,10 +349,23 @@ mcpfs가 설계상 하지 못하는 것: 질문에 답하기(Elicitation)와 파
 
 `48b359f`의 mcpfs는 서버가 Skills 확장을 `{}`로 선언하면 panic으로 멈춥니다. 확장 스펙은 이를 허용하므로(`directoryRead`는 선택 항목) `skills_dir`를 쓰는 모든 서버에서 이 문제가 생깁니다. 그래서 CI 작업은 먼저 공개된 그대로의 mcpfs로 스킬 없는 서버를 확인하고, [openai/mcpfs#2](https://github.com/openai/mcpfs/pull/2)에서 제안한 한 줄 수정을 적용한 뒤 모든 서버를 확인합니다.
 
+### MCP Inspector로 시험한 결과
+
+CI의 `Inspector interop` 작업은 [`tests/interop/inspector`](tests/interop/inspector)의 lockfile로 [MCP Inspector](https://modelcontextprotocol.io/docs/2026-07-28/tools/inspector) 2.17.0을 설치하고, 각 서버에 `inspector --cli --protocol-era modern`을 실행합니다([`tests/interop/inspector_check.py`](tests/interop/inspector_check.py)). 각 서버 앞에 둔 작은 프록시가 요청을 기록하므로, CLI가 실제로 주고받은 내용을 확인할 수 있습니다.
+
+동작하는 것:
+
+- 프로토콜 `2026-07-28`의 `server/discover`. CLI는 Tasks, Skills, Events 확장을 선언합니다.
+- Skills: `skills/list --verify`가 스펙 위반을 찾지 않으며, 모든 스킬 파일의 크기와 SHA-256을 확인합니다. 바이너리 파일, 하위 폴더에 있는 스킬, 여러 페이지로 나뉘는 목록도 포함합니다.
+- 도구: `tools/list`가 모든 도구를 보여 주고, 일반 도구는 예상한 텍스트나 `structuredContent`를 반환합니다. `isError`인 결과는 종료 코드 5로 끝납니다.
+- Task 도구: 서버가 Task를 반환하고, CLI가 결과를 받을 때까지 `tasks/get`으로 확인합니다.
+
+CLI가 하지 않는 것: 질문에 답하기(Elicitation)와 파일 업로드. 사용자에게 묻는 일반 도구는 바로 오류 `-32021`로 실패합니다. 사용자에게 묻는 Task 도구는 Task로 접수된 뒤 같은 오류로 실패합니다. 파일이 필요한 도구는 CLI가 파일을 붙일 수 없으므로 `Invalid arguments`로 실패합니다.
+
 ## 한계
 
 - **서버 한 대에서만 쓸 수 있습니다.** 데이터는 SQLite와 로컬 파일에 저장하며, LangGraph의 SQLite 체크포인터는 아직 바꿀 수 없습니다.
-- **Claude로 시험하지 않았습니다.** 지금까지 시험한 실제 클라이언트는 [mcpfs](#mcpfs로-시험한-결과)뿐이며, mcpfs는 Elicitation과 File Uploads를 지원하지 않습니다. Claude에서 파일을 주고받으려면 서버를 Claude Directory에 등록하고 파일 호스트도 승인받아야 합니다.
+- **Claude로 시험하지 않았습니다.** 지금까지 시험한 실제 클라이언트는 [mcpfs](#mcpfs로-시험한-결과)와 [MCP Inspector CLI](#mcp-inspector로-시험한-결과)뿐입니다. 둘 다 Elicitation과 File Uploads를 지원하지 않으므로, 이 두 기능은 이 프로젝트의 클라이언트로만 시험했습니다. Claude에서 파일을 주고받으려면 서버를 Claude Directory에 등록하고 파일 호스트도 승인받아야 합니다.
 - **File Uploads는 바뀔 수 있습니다.** 이 MCP 확장은 아직 실험 단계의 초안입니다.
 - **사용량과 재시도 횟수에 제한이 없습니다.** 사용자는 Task와 업로드를 계속 만들 수 있습니다. 서버를 계속 종료시키는 작업도 만료될 때까지 다시 실행될 수 있습니다.
 - **아직 지원하지 않는 기능:** inline 파일, 파일 배열, Task 상태 알림, `dynamic` 스킬

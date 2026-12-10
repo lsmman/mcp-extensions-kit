@@ -18,7 +18,7 @@ A Python library and framework for building MCP servers with Skills, Tasks, Elic
 | **Tasks** | Run LangGraph work in the background, ask questions along the way, and resume after a crash. |
 | **File Uploads** | Transfer files through separate URLs, outside the model's conversation. The tool runs only after each file's size matches the declared size; its SHA-256 is compared with the client's file only when the client sends a `digest`. |
 
-This is v0.1. It runs on a single server and isn't on PyPI yet. It has been tested with one real MCP client, [openai/mcpfs](#tested-with-mcpfs), but not with Claude. Read the [limitations](#limitations) before you use it.
+This is v0.1. It runs on a single server and isn't on PyPI yet. It has been tested with two real MCP clients, [openai/mcpfs](#tested-with-mcpfs) and the [MCP Inspector CLI](#tested-with-the-mcp-inspector), but not with Claude ([support by client](#tested-with-real-clients)). Read the [limitations](#limitations) before you use it.
 
 ## Why we built it
 
@@ -323,6 +323,19 @@ uv run pytest
 uv run ruff check .
 ```
 
+### Tested with real clients
+
+Two CI jobs run real clients against the demo server, the three servers under `examples/`, and a small server with two plain tools and 53 generated skills ([`tests/interop`](tests/interop)). Both run on Ubuntu only and are not part of the required `CI` check.
+
+| Client | Skills | Tasks | Elicitation | File Uploads |
+|---|---|---|---|---|
+| [MCP Inspector CLI](#tested-with-the-mcp-inspector) 2.17.0 | Yes: `skills/list --verify` passes and checks every file's size and SHA-256 | Yes: task tools return a task, which the CLI polls with `tasks/get` | No: the CLI declares no support, so the call fails with `-32021` | No: the CLI cannot attach a file |
+| [openai/mcpfs](#tested-with-mcpfs) `48b359f` | Yes, with the fix from [openai/mcpfs#2](https://github.com/openai/mcpfs/pull/2) | Not declared: task tools run inside the call | No: fails with `-32021` | No: mcpfs cannot attach a file |
+| MCP Inspector web and TUI | Not tested | Not tested | Not tested | Not tested |
+| Claude Code, Claude | Not tested | Not tested | Not tested | Not tested |
+
+The Inspector's web and TUI clients and Claude need a person at the screen, so CI does not cover them yet.
+
 ### Tested with mcpfs
 
 [openai/mcpfs](https://github.com/openai/mcpfs) mounts MCP servers as a read-only Linux filesystem. The `mcpfs interop` CI job builds it at commit `48b359f` and mounts the demo server, the three servers under `examples/`, and a small server with two plain tools and 53 generated skills ([`tests/interop`](tests/interop)). The job runs on Ubuntu only and is not part of the required `CI` check.
@@ -338,10 +351,23 @@ What mcpfs cannot do, by design: answer questions (Elicitation) or upload files.
 
 mcpfs at `48b359f` stops with a panic when a server declares the Skills extension as `{}`. The extension allows this (`directoryRead` is optional), so every server with `skills_dir` hits it. The CI job therefore first checks a server without skills on mcpfs as published, then applies the one-line fix proposed in [openai/mcpfs#2](https://github.com/openai/mcpfs/pull/2) and checks every server.
 
+### Tested with the MCP Inspector
+
+The `Inspector interop` CI job installs the [MCP Inspector](https://modelcontextprotocol.io/docs/2026-07-28/tools/inspector) 2.17.0 from the lockfile in [`tests/interop/inspector`](tests/interop/inspector) and runs `inspector --cli --protocol-era modern` against each server ([`tests/interop/inspector_check.py`](tests/interop/inspector_check.py)). A small proxy in front of each server records the requests, so the check sees what the CLI sends and receives.
+
+What works:
+
+- `server/discover` with protocol `2026-07-28`. The CLI declares the Tasks, Skills and Events extensions.
+- Skills: `skills/list --verify` finds no conformance errors and verifies the size and SHA-256 of every skill file, including a binary file, a nested skill and a catalog that needs several pages.
+- Tools: `tools/list` lists every tool, plain tools return the expected text or `structuredContent`, and a result with `isError` exits with status 5.
+- Task tools: the server returns a task, and the CLI polls it with `tasks/get` until it has the result.
+
+What the CLI does not do: answer questions (Elicitation) or upload files. A plain tool that asks the user fails at once with error `-32021`. A task tool that asks the user is accepted as a task, and the task then fails with the same error. A tool that needs a file fails with `Invalid arguments` because the CLI cannot attach one.
+
 ## Limitations
 
 - **One server only.** Data is stored in SQLite and local files, and you can't replace LangGraph's SQLite checkpointer yet.
-- **Not tested with Claude.** The only real client tested so far is [mcpfs](#tested-with-mcpfs), which supports neither Elicitation nor File Uploads. To transfer files in Claude, your server also has to be listed in the Claude Directory, and its file host has to be approved.
+- **Not tested with Claude.** The only real clients tested so far are [mcpfs](#tested-with-mcpfs) and the [MCP Inspector CLI](#tested-with-the-mcp-inspector). Neither supports Elicitation or File Uploads, so those two features have been tested only with this project's own clients. To transfer files in Claude, your server also has to be listed in the Claude Directory, and its file host has to be approved.
 - **File Uploads may change.** The MCP extension is still an experimental draft.
 - **No usage or retry limits.** Users can create any number of tasks and uploads. A task that keeps crashing the server can run again until it expires.
 - **Not supported yet:** inline files, arrays of files, task status notifications and `dynamic` skills.

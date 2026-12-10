@@ -77,6 +77,29 @@ jobs:
       - name: Check every server with mcpfs
         run: uv run --locked python tests/interop/mcpfs_check.py --mcpfs .mcpfs/target/release/mcpfs-fusefs
 
+  # Run the MCP Inspector CLI, pinned in tests/interop/inspector, against the kit's servers.
+  # Not part of the CI aggregate below for the same reason as mcpfs: it depends on an external
+  # client, so it reports on its own and does not block merges.
+  inspector:
+    name: Inspector interop
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      # --ignore-scripts skips the package's postinstall, which the CLI does not need.
+      - run: npm ci --ignore-scripts --prefix tests/interop/inspector
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      - name: Check every server with the Inspector CLI
+        run: uv run --locked python tests/interop/inspector_check.py
+
   # The only check branch protection needs, so the matrix can change freely.
   # It must always run: GitHub counts a skipped required check as passed.
   ci:

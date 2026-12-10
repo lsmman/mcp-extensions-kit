@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "Pinned MCP Inspector for tests/interop/inspector_check.py",
+  "dependencies": {
+    "@modelcontextprotocol/inspector": "2.17.0"
+  }
+}
