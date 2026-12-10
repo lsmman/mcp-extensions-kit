@@ -450,6 +450,13 @@ class LocalFileStorage:
             sub.mkdir(mode=0o700, exist_ok=True)
             if sub.is_symlink() or not sub.is_dir():
                 raise ValueError(f"{name} must be a real directory")
+            # mkdir leaves an existing folder's mode alone; set it to the documented 0700.
+            fd = os.open(sub, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                if os.fstat(fd).st_uid == os.geteuid():
+                    os.fchmod(fd, 0o700)
+            finally:
+                os.close(fd)
         self._blobs = str(root / "blobs")
         self._tmp = str(root / "tmp")
 

@@ -428,6 +428,18 @@ def test_modes_are_private_even_with_a_permissive_umask(tmp_path):
     assert (root / "blobs" / "k1").stat().st_mode & 0o777 == 0o600
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_existing_blobs_and_tmp_folders_are_set_to_0700(tmp_path):
+    root = tmp_path / "store"
+    root.mkdir(mode=0o700)
+    for name in ("blobs", "tmp"):
+        (root / name).mkdir()
+        os.chmod(root / name, 0o755)
+    make_storage(tmp_path)
+    assert (root / "blobs").stat().st_mode & 0o777 == 0o700
+    assert (root / "tmp").stat().st_mode & 0o777 == 0o700
+
+
 def test_http_upload_creates_private_files(tmp_path):
     old = os.umask(0)
 
