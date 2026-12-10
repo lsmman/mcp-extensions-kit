@@ -2822,6 +2822,53 @@ def test_an_older_client_gets_a_graph_result_without_non_object_structured_conte
         assert record.exc_info is None or marker not in str(record.exc_info[1])
 
 
+def test_a_task_checks_a_graph_result_like_an_inline_call(tmp_path, caplog):
+    caplog.set_level(logging.DEBUG)
+    marker = "BAD-BLOCK-5521"
+
+    def node(state):
+        return {"name": "x"}
+
+    def bad(output):
+        # A text block without "text" is not a CallToolResult.
+        return {"content": [{"type": "text"}], "structuredContent": {"m": marker}}
+
+    def array(output):
+        return {"content": [{"type": "text", "text": "ok"}], "structuredContent": [1, 2]}
+
+    def failing(output):
+        return {"content": [{"type": "text", "text": "no"}], "isError": True}
+
+    async def main():
+        server = ExtensionServer("s", keys=KEYS, data_dir=tmp_path / "d", public_url=BASE)
+        builder = StateGraph(GState)
+        builder.add_node("n", node)
+        builder.add_edge(START, "n")
+        builder.add_edge("n", END)
+        tools = (("g_bad", bad), ("g_default", None), ("g_array", array), ("g_err", failing))
+        for name, make_result in tools:
+            extra = {} if make_result is None else {"to_result": make_result}
+            schema = {"type": "object"}
+            server.graph_tool(name, builder, description="d", input_schema=schema, task=True, **extra)
+        async with serving(server) as rpc:
+            inline = await rpc.as_(caps={}).ok("g_bad")  # a client without Tasks runs it inline
+            assert inline["isError"] is True and marker not in json.dumps(inline)
+            created = await rpc.ok("g_bad")
+            failed = await poll(rpc, created["taskId"], "failed")
+            assert "result" not in failed and marker not in json.dumps(failed)
+            assert failed["error"] == {"code": -32603, "message": "Internal error"}
+            # Valid results are still stored as `completed`.
+            for name in ("g_default", "g_array", "g_err"):
+                created = await rpc.ok(name)
+                done = await poll(rpc, created["taskId"], "completed")
+                mcp_types.CallToolResult.model_validate(done["result"], by_name=False)
+            assert done["result"]["isError"] is True
+
+    anyio.run(main)
+    for record in caplog.records:
+        assert marker not in record.getMessage()
+
+
 # ---
 
 

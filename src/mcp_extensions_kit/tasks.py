@@ -51,6 +51,7 @@ from .contracts import (
     Runner,
     Store,
     TaskRecord,
+    check_call_tool_result,
     graph_version_error,
     invalid_params,
     missing_capability,
@@ -141,9 +142,14 @@ def _checked_result(result: Any) -> JSON:
     if not isinstance(result.get("isError", False), bool):
         raise _ContractViolation("result.isError is not a boolean")
     try:
-        return _json_copy(result)
+        copied = _json_copy(result)
     except (ValueError, TypeError, RecursionError):
         raise _ContractViolation("result is not JSON-safe") from None
+    try:
+        check_call_tool_result(copied)  # the same check as an inline call in server.py
+    except Exception:
+        raise _ContractViolation("result is not a CallToolResult") from None
+    return copied
 
 
 class TaskManager:

@@ -1360,6 +1360,8 @@ INTERNAL = {"code": INTERNAL_ERROR, "message": "placeholder"}
         {"content": [], 1: "int key"},
         {"content": [], "resultType": "input_required"},
         {"content": [], "isError": "yes"},
+        {"content": [{"type": "text"}]},  # a block that is not a ContentBlock
+        {"content": [{"type": "image", "data": "x"}]},
     ],
 )
 async def test_an_invalid_completed_result_fails_the_task(db_path, clock, result):

@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
+import mcp_types
 from mcp.shared.exceptions import MCPError
 
 PROTOCOL_VERSION = "2026-07-28"
@@ -82,6 +83,15 @@ def missing_capability(message: str, required: JSON) -> MCPError:
 def text_result(text: str, *, is_error: bool = False) -> JSON:
     """A core `tools/call` result in wire form."""
     return {"resultType": "complete", "content": [{"type": "text", "text": text}], "isError": is_error}
+
+
+def check_call_tool_result(result: Any) -> None:
+    """Raises if `result` is not a valid `CallToolResult`.
+
+    The one check for a tool result: server.py uses it for inline calls and tasks.py for task results,
+    so both paths accept and refuse the same results.
+    """
+    mcp_types.CallToolResult.model_validate(result, by_name=False)
 
 
 # --- Calls -----------------------------------------------------------------
