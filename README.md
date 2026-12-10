@@ -123,6 +123,8 @@ If there's no saved answer, `call.ask()` stops the tool and sends the question t
 
 `await call.once()` uses up the approval. If the same request arrives again, the server rejects it with `-32602`, so the project isn't deleted twice. Never ask for passwords, API keys or payment details in a form. Send the user to a web page with `UrlRequest` instead.
 
+`call.ask()` and `call.once()` work only in tools registered without `files=`. In a file tool they raise `RuntimeError`, and the client gets only a generic error (see section 4).
+
 ### 3. Run long LangGraph work (Tasks)
 
 <p align="center">
@@ -215,6 +217,8 @@ The limit is shared across threads, so coordinate access if other threads parse 
 If a non-empty file needs uploading, the first call returns `upload_required` with an upload URL, and the tool has not run yet. After uploading, the client calls the same tool with the original arguments and the `requestState` from the first response. The library checks that the stored file has the declared size and that the bytes it reads match the SHA-256 recorded when the file was stored, then runs the tool once. It compares the file's SHA-256 with the file the client meant to send only when the client sends a `digest` in the file metadata. To make that comparison mandatory, use `FileSpec(..., require_digest=True)`: requests without a `digest` are then rejected. If all submitted files are empty, the tool receives empty bytes and runs on the first call. Clients download returned files from separate URLs.
 
 `accept` checks only the file type the client reports. Your tool still needs to check what's in the file.
+
+A file tool (a tool registered with `files=`) cannot use `call.ask()` or `call.once()`. Registration succeeds, but every call raises `RuntimeError`, and the client gets only the generic error "The tool failed. It might have done part of its work."
 
 ### 5. Run the server
 

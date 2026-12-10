@@ -123,6 +123,8 @@ async def delete_project(call: ToolCall) -> ToolOutput:
 
 `await call.once()`를 호출하면 승인을 사용한 것으로 처리합니다. 같은 요청이 다시 오면 서버가 `-32602`로 거부하므로 프로젝트가 두 번 삭제되지 않습니다. 비밀번호, API 키, 결제 정보는 폼으로 받지 마세요. `UrlRequest`를 사용해 웹페이지에서 입력받으세요.
 
+`call.ask()`와 `call.once()`는 `files=` 없이 등록한 도구에서만 쓸 수 있습니다. 파일 도구에서 호출하면 `RuntimeError`가 나고, 클라이언트는 일반 오류 문구만 받습니다(4절 참고).
+
 ### 3. 오래 걸리는 LangGraph 작업 (Tasks)
 
 <p align="center">
@@ -215,6 +217,8 @@ async def summarize_csv(call: ToolCall) -> ToolOutput:
 비어 있지 않은 파일을 올려야 하면 첫 호출은 `upload_required`와 업로드 주소를 반환하며, 도구는 아직 실행되지 않은 상태입니다. 클라이언트는 파일을 올린 뒤 처음과 같은 인자로 도구를 다시 호출하면서 첫 응답의 `requestState`를 함께 보냅니다. 라이브러리는 저장된 파일의 크기가 선언한 크기와 같은지, 읽은 내용이 저장할 때 기록한 SHA-256과 같은지 확인하고 도구를 한 번 실행합니다. 클라이언트가 보내려던 파일과의 SHA-256 대조는 클라이언트가 파일 메타데이터에 `digest`를 넣을 때만 합니다. 이 대조를 필수로 하려면 `FileSpec(..., require_digest=True)`를 쓰세요. `digest` 없는 요청은 거부됩니다. 전달한 파일이 모두 비어 있으면 도구가 빈 바이트를 받아 첫 호출에 실행됩니다. 도구가 반환한 파일은 별도 주소에서 받습니다.
 
 `accept`는 클라이언트가 알려 준 파일 종류만 확인합니다. 파일 내용은 도구에서 확인해야 합니다.
+
+파일 도구(`files=`를 지정해 등록한 도구)에서는 `call.ask()`와 `call.once()`를 쓸 수 없습니다. 등록은 성공하지만 호출할 때마다 `RuntimeError`가 나고, 클라이언트는 "The tool failed. It might have done part of its work."라는 일반 오류만 받습니다.
 
 ### 5. 실행
 

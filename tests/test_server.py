@@ -1597,6 +1597,23 @@ def test_ask_in_a_file_tool_is_an_author_error(tmp_path):
     anyio.run(main)
 
 
+def test_once_in_a_file_tool_is_an_author_error(tmp_path):
+    server = mk(tmp_path)
+
+    @server.tool("f", description="d", input_schema=schema(),
+                 files={"doc": FileSpec(accept=("text/plain",), max_size=10)})  # fmt: skip
+    async def h(call):
+        await call.once()
+        return "x"
+
+    async def main():
+        async with serving(server) as rpc:
+            result = await rpc.ok("f", {})
+            assert result["isError"] is True and GENERIC in text(result)
+
+    anyio.run(main)
+
+
 def test_the_number_of_rounds_is_limited(tmp_path):
     async def main():
         server, _ = build(tmp_path)
