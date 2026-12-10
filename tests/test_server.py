@@ -788,6 +788,75 @@ def test_graph_tools_are_validated_at_registration(tmp_path):
         server.graph_tool("g", StateGraph(GState), description="d", input_schema=schema(), task="yes")
 
 
+def one_node_graph() -> StateGraph:
+    builder = StateGraph(GState)
+    builder.add_node("a", lambda s: {})
+    builder.add_edge(START, "a")
+    builder.add_edge("a", END)
+    return builder
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "arg"), [({"version": 1}, "version"), ({"instructions": 123}, "instructions")]
+)
+def test_constructor_rejects_non_string_version_and_instructions(tmp_path, kwargs, arg):
+    with pytest.raises(TypeError, match=arg) as info:
+        mk(tmp_path, **kwargs)
+    assert "123" not in str(info.value) and "1 " not in str(info.value)
+
+
+def test_constructor_accepts_valid_version_and_instructions(tmp_path):
+    mk(tmp_path, version="1.2.3", instructions=None)
+    mk(tmp_path, version="1.2.3", instructions="Use the tools.")
+
+
+def test_non_string_description_is_rejected_at_registration(tmp_path):
+    server = mk(tmp_path)
+    with pytest.raises(TypeError, match="description"):
+
+        @server.tool("bad", description=123, input_schema=schema())
+        async def h(call):
+            return "x"
+
+    with pytest.raises(TypeError, match="description"):
+        server.graph_tool("g", one_node_graph(), description=123, input_schema=schema())
+    assert "bad" not in server._tools and "g" not in server._tools
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "arg"), [({"to_input": 42}, "to_input"), ({"to_result": "x"}, "to_result")]
+)
+def test_graph_tool_rejects_non_callable_converters(tmp_path, kwargs, arg):
+    server = mk(tmp_path)
+    with pytest.raises(TypeError, match=arg) as info:
+        server.graph_tool("g", one_node_graph(), description="d", input_schema=schema(), **kwargs)
+    assert "42" not in str(info.value) and "'x'" not in str(info.value)
+    assert "g" not in server._tools
+
+
+def test_valid_descriptions_and_converters_still_register(tmp_path):
+    def to_result(out):
+        return {"content": [{"type": "text", "text": "ok"}]}
+
+    server = mk(tmp_path)
+
+    @server.tool("plain", description="d", input_schema=schema())
+    async def h(call):
+        return "x"
+
+    @server.tool("no_description", description=None, input_schema=schema())
+    async def h2(call):
+        return "x"
+
+    server.graph_tool("g1", one_node_graph(), description="d", input_schema=schema())
+    graph, obj = one_node_graph, schema()
+    server.graph_tool(
+        "g2", graph(), description="d", input_schema=obj, to_input=lambda a: a, to_result=to_result
+    )
+    server.graph_tool("g3", graph(), description=None, input_schema=obj, to_input=dict, to_result=None)
+    assert {"plain", "no_description", "g1", "g2", "g3"} <= set(server._tools)
+
+
 def test_nothing_can_be_registered_after_asgi_app_and_it_is_single_use(tmp_path):
     server, _ = build(tmp_path)
     server.asgi_app()

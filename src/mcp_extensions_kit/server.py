@@ -481,8 +481,9 @@ class ExtensionServer:
     databases and default file storage, and `public_url` for the client-facing
     base URL used to build file links. Use HTTPS except on loopback hosts.
 
-    Raises `ValueError` for an invalid name, keys, or URL, and `OSError` if the
-    data directory cannot be created or configured.
+    Raises `ValueError` for an invalid name, keys, or URL, `TypeError` if
+    `version` is not a string or `instructions` is neither None nor a string,
+    and `OSError` if the data directory cannot be created or configured.
     """
 
     def __init__(
@@ -500,6 +501,10 @@ class ExtensionServer:
     ) -> None:
         if not isinstance(name, str) or not name:
             raise ValueError("name must be a non-empty string")
+        if not isinstance(version, str):
+            raise TypeError("version must be a string")
+        if instructions is not None and not isinstance(instructions, str):
+            raise TypeError("instructions must be None or a string")
         self._public_scheme, self._public_host, self._public_netloc = _parse_public_url(public_url)
         self._name, self._version, self._instructions, self._clock = name, version, instructions, clock
         self._codec = StateCodec(keys, clock=clock)
@@ -533,6 +538,11 @@ class ExtensionServer:
         if name in self._tools:
             raise ValueError("a tool with this name already exists")
 
+    @staticmethod
+    def _check_description(description: Any) -> None:
+        if description is not None and not isinstance(description, str):
+            raise TypeError("description must be None or a string")
+
     def tool(
         self,
         name: str,
@@ -547,8 +557,13 @@ class ExtensionServer:
         With `files=`, this is a file tool: its handler cannot use `call.ask()` or `call.once()`.
         Registration still succeeds, but each such call raises RuntimeError and the client
         gets only the generic tool error.
+
+        Raises `RuntimeError` after app creation, `TypeError` for a description
+        that is neither None nor a string or a handler that is not async, and `ValueError`
+        for an invalid or duplicate name, schema, files, or annotations.
         """
         self._check_new(name)
+        self._check_description(description)
         schema = copy.deepcopy(input_schema) if isinstance(input_schema, dict) else input_schema
         specs: dict[str, FileSpec] = {}
         default = None
@@ -618,9 +633,10 @@ class ExtensionServer:
         from its start when the graph resumes after an interruption.
 
         Raises `RuntimeError` after app creation, `TypeError` for a non-boolean
-        `task` or a builder that is not a `StateGraph`, and `ValueError` for an
-        invalid or duplicate name, invalid registration options, or a graph
-        that fails to compile.
+        `task`, a builder that is not a `StateGraph`, a description that is not
+        a string, a `to_input` that is not callable, or a `to_result` that is
+        neither None nor callable, and `ValueError` for an invalid or duplicate
+        name, invalid registration options, or a graph that fails to compile.
         """
         self._check_new(name)
         _check_graph_version(graph_version)
@@ -628,6 +644,11 @@ class ExtensionServer:
             raise TypeError("task must be a bool")
         if not isinstance(builder, StateGraph):
             raise TypeError("builder must be a langgraph StateGraph")
+        self._check_description(description)
+        if not callable(to_input):
+            raise TypeError("to_input must be callable")
+        if to_result is not None and not callable(to_result):
+            raise TypeError("to_result must be None or callable")
         compiled, validator = _compile_schema(input_schema)
         try:
             builder.compile()  # the real checkpointer is added when the app starts
