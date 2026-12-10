@@ -47,6 +47,7 @@ HTTP ─ mcp.Server (저수준) ─ server.py ExtensionServer
 
 - `files.py`와 `storage.py`는 `state.py`를 사용합니다.
 - `graph.py`와 `tasks.py`는 `elicitation.py`를 사용합니다.
+- `tasks.py`는 `graph.py`의 `GraphRunner`와 `_check_graph_version`을 사용하고, `GraphRunner`의 비공개 메서드 `_advance`를 호출합니다([#69](https://github.com/lsmman/mcp-extensions-kit/issues/69), [#54](https://github.com/lsmman/mcp-extensions-kit/issues/54)).
 - `server.py`는 모든 모듈을 사용합니다.
 
 ## 모듈 인터페이스

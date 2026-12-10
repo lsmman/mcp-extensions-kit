@@ -183,7 +183,9 @@ class Runner(Protocol):
         - a run that never started starts;
         - an answer whose key is no longer pending is ignored;
         - if any pending question has no answer, return NeedsInput with every pending
-          question, and do not run anything;
+          question, and do not run anything. One exception: if a step already stored its
+          answer and then failed, the runner may continue that step first to find the next
+          question. It must never give an answer to a question it was not meant for;
         - a finished run returns its saved result.
         Work after the last durable point can run again, so side effects must be idempotent.
         Exceptions propagate. The caller decides how to report them.

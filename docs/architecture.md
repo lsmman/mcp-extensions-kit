@@ -1,6 +1,6 @@
 # 아키텍처
 
-> v0.1 설계 기준입니다. 구현이 끝나지 않은 모듈도 포함하며, 진행 상황은 [HISTORY.md](../HISTORY.md)에서 확인할 수 있습니다.
+> v0.1 구현 기준입니다. 그림의 모듈은 모두 구현됐고, 진행 기록은 [HISTORY.md](../HISTORY.md)에서 확인할 수 있습니다.
 >
 > 세부 규칙은 [설계 문서](design.md), 기능별 처리 순서는 [기능별 흐름](flows.md), 기술적 근거는 [구현 근거](implementation-basis.md)를 참고하세요.
 
@@ -81,7 +81,7 @@ flowchart TB
     graph_mod --> elicitation
     files --> state
     storage --> state
-    tasks -.->|"Runner"| graph_mod
+    tasks --> graph_mod
     tasks -.->|"Store"| store
     files -.->|"Store"| store
     files -.->|"FileStorage"| storage
@@ -91,7 +91,9 @@ flowchart TB
 
 모든 모듈이 `contracts.py`를 사용하지만, 그림에서는 아래쪽 네 모듈의 연결만 표시했습니다.
 
-**저장소와 실행 방식을 나눈 이유:** `tasks.py`는 SQLite나 LangGraph를 직접 사용하지 않고, `Store`와 `Runner`에서 정한 동작만 사용합니다. `files.py`도 `Store`와 `FileStorage`만 사용합니다. 따라서 저장소를 바꿔도 Task와 파일의 처리 순서는 그대로 둘 수 있습니다.
+`tasks.py`는 `graph.py`를 직접 import합니다. 실행기가 `GraphRunner`이면 공개 메서드 `advance` 대신 비공개 메서드 `_advance(..., managed=True)`를 호출하고, 등록할 때 그래프 버전을 `_check_graph_version`으로 확인합니다. 다른 `Runner`는 `advance`만 호출합니다. 이 의존을 줄이는 일은 [#69](https://github.com/lsmman/mcp-extensions-kit/issues/69)와 [#54](https://github.com/lsmman/mcp-extensions-kit/issues/54)와 관련 있습니다.
+
+**저장소와 실행 방식을 나눈 이유:** `tasks.py`는 SQLite나 LangGraph를 직접 사용하지 않고, 주로 `Store`와 `Runner`에서 정한 동작을 사용합니다. 예외는 위에 적은 `GraphRunner` 호출입니다. `files.py`도 `Store`와 `FileStorage`만 사용합니다. 따라서 저장소를 바꿔도 Task와 파일의 처리 순서는 그대로 둘 수 있습니다.
 
 | 프로토콜 | v0.1 구현 | 맡은 일 |
 |---|---|---|

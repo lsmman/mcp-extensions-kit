@@ -57,8 +57,8 @@ flowchart LR
 | 새 메서드를 추가 | [`add_request_handler`](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/lowlevel/server.py#L484) | `tasks/get`과 `skills/list`가 응답함 |
 | `task`, `upload_required` 응답을 전송 | [`_serialize`의 `core_shape`](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/runner.py#L364-L379) | 필요한 필드가 HTTP 응답에 그대로 나옴 |
 | `input_required`와 답변을 처리 | SDK의 코어 기능 | 답변이 `ElicitResult`로 전달됨 |
-| 파일 전송 주소를 추가 | [`custom_starlette_routes`](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/lowlevel/server.py#L748) | 아직 시험하지 않음 |
-| 사용자를 구분 | [`authenticated_principal`](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/request_state.py#L80) | 아직 시험하지 않음 |
+| 파일 전송 주소를 추가 | [`custom_starlette_routes`](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/lowlevel/server.py#L748) | 사전 시험은 하지 않음. 구현 후 `test_server.py`의 `test_upload_then_second_call_runs_exactly_once`에서 확인 |
+| 사용자를 구분 | [`authenticated_principal`](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/request_state.py#L80) | 사전 시험은 하지 않음. 구현 후 `test_server.py`의 `test_real_authentication_with_two_users`에서 확인 |
 
 핵심은 세 번째 항목입니다. SDK는 새 버전 연결에서 **SDK가 정한 기본 값이 아닌 `resultType`을 확장 응답으로 봅니다.** 이런 응답은 일반 도구 결과의 형식으로 검사하거나 필드를 제거하지 않으므로, `taskId`와 `uploads`가 그대로 남습니다.
 
@@ -246,7 +246,7 @@ Files는 **실험 초안**이라 규칙이 바뀔 수 있습니다. 기본 흐�
 | `tasks.py` | 검증 완료 | 테스트 98개를 3회 실행, `SIGKILL` 후 복구, 관리자 2개로 작업 40개 처리, ruff 통과 |
 | `graph.py` | 검증 완료 | 테스트 67개, LangGraph와 답변 재사용 비교, Tasks와 연결해 `SIGKILL` 후 복구 확인, ruff 통과 |
 | `server.py` | 검증 완료 | 테스트 123개, 별도 클라이언트로 실제 uvicorn에서 네 기능 확인, 서버 로그에 요청 경로 없음, ruff 통과 |
-| 네 기능의 통합 테스트, 데모, 독립 검토 | 시작 전 | - |
+| 네 기능의 통합 테스트, 데모, 독립 검토 | 완료 | 통합 테스트는 `tests/test_server.py`, 데모는 `examples/`. 독립 검토 결과는 [HISTORY.md](../HISTORY.md)에 기록 |
 
 최종 완료 조건은 [설계 문서](design.md#완료-조건)에 있습니다.
 

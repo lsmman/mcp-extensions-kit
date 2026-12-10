@@ -1,7 +1,7 @@
 # MCP 확장 개요 및 구현 검토 노트 (Skills over MCP · Tasks · Elicitation · File Uploads)
 
 ## 1. 한눈에 보는 변화 요약
-기존 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/introduction)이 주로 **도구(Tools)**와 **리소스(Resources)**를 연결하는 역할에 가까웠다면, [MCP servers can now ship skills, run tasks, and more with Claude](https://www.anthropic.com/news/model-context-protocol) 업데이트 이후 MCP 서버는 **도메인 노하우(Skills)**, **비동기 장시간 작업(Tasks)**, **중간 사용자 확인·입력(Elicitation)**, **파일 전달(File Uploads)**까지 함께 다루는 확장된 실행 단위로 진화하고 있습니다.
+기존 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/introduction)이 주로 **도구(Tools)**와 **리소스(Resources)**를 연결하는 역할에 가까웠다면, [MCP servers can now ship skills, run tasks, and more with Claude](https://claude.com/ko/resources/articles/skills-over-mcp-tasks-and-more) 업데이트 이후 MCP 서버는 **도메인 노하우(Skills)**, **비동기 장시간 작업(Tasks)**, **중간 사용자 확인·입력(Elicitation)**, **파일 전달(File Uploads)**까지 함께 다루는 확장된 실행 단위로 진화하고 있습니다.
 
 - **Skills over MCP** (`io.modelcontextprotocol/skills`): 서버가 `SKILL.md`와 부가 자료를 패키징해 배포하고, 클라이언트가 필요할 때만 불러와 컨텍스트 소모를 줄입니다.
 - **Tasks** (`io.modelcontextprotocol/tasks`): 오래 걸리는 작업이나 에이전트 루프를 동기 응답으로 붙잡지 않고 작업 핸들(`taskId`)을 돌려준 뒤 상태 조회·재연결·결과 회수·취소를 관리합니다.
@@ -52,7 +52,7 @@
 ## 6. 참고 링크 모음
 
 ### 주요 문서 및 가이드
-- 발표 아티클: [MCP servers can now ship skills, run tasks, and more with Claude](https://www.anthropic.com/news/model-context-protocol)
+- 발표 아티클: [MCP servers can now ship skills, run tasks, and more with Claude](https://claude.com/ko/resources/articles/skills-over-mcp-tasks-and-more)
 - 아티클 내 섹션: [Add support to your plugins today](https://claude.com/ko/resources/articles/skills-over-mcp-tasks-and-more?utm_source=chatgpt.com#add-support-to-your-plugins-today)
 - 파일 전송 가이드: [Support file uploads and downloads](https://claude.com/docs/connectors/building/files)
 - Claude Code 연결 가이드: [MCP를 통해 Claude Code를 도구에 연결하기](https://code.claude.com/docs/ko/mcp)

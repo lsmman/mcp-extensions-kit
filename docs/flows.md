@@ -1,6 +1,6 @@
 # 기능별 흐름
 
-> v0.1 설계 기준입니다. 아직 구현하지 않은 흐름도 포함하며, 진행 상황은 [HISTORY.md](../HISTORY.md)에서 확인할 수 있습니다.
+> v0.1 구현 기준입니다. 여기 적은 흐름은 모두 구현됐고, 진행 기록은 [HISTORY.md](../HISTORY.md)에서 확인할 수 있습니다.
 >
 > 구조는 [아키텍처](architecture.md), 이렇게 구현하는 이유는 [구현 근거](implementation-basis.md)를 참고하세요.
 
