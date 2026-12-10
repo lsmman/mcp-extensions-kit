@@ -403,9 +403,9 @@ def test_symlinks_are_never_followed(tmp_path):
         with pytest.raises(FileExistsError):
             await storage.put("dangling", b"x")
         assert not (tmp_path / "nowhere").exists()
-        # delete removes the link itself, never the target.
+        # delete replaces the link itself, never the target.
         await storage.delete("linked")
-        assert not link.is_symlink()
+        assert os.readlink(link) == ".deleted"
         assert outside.read_bytes() == b"secret outside data"
 
     anyio.run(main)
@@ -798,6 +798,26 @@ def test_second_upload_to_a_key_is_409_and_keeps_the_first(tmp_path):
             resp = await client.put(route_path(target["url"]), content=b"abcde", headers=target["headers"])
             assert resp.status_code == 409
         assert await storage.read("k1") == b"first-data"
+
+    scenario(tmp_path, body)
+
+
+def test_upload_url_stays_used_after_its_file_is_deleted(tmp_path):
+    async def body(storage, client, clock):
+        target = await target_for(storage, "k1", 10)
+        path = route_path(target["url"])
+        resp = await client.put(path, content=b"first-data", headers=target["headers"])
+        assert resp.status_code == 201
+        await storage.delete("k1")  # what FileManager does once the tool has read the file
+        assert await storage.stat("k1") is None
+        # One write per URL: the same URL is refused as before the delete, and stores nothing.
+        resp = await client.put(path, content=b"other-data", headers=target["headers"])
+        assert resp.status_code == 409
+        assert_security_headers(resp)
+        assert await storage.stat("k1") is None
+        with pytest.raises(FileExistsError):
+            await storage.put("k1", b"again")
+        assert stray_files(tmp_path) == []
 
     scenario(tmp_path, body)
 
@@ -1426,7 +1446,8 @@ def test_delete_during_download_does_not_corrupt_or_shorten_it(tmp_path):
             if message["type"] == "http.response.body" and not deleted:
                 deleted.append(True)
                 await storage.delete("k1")  # the blob disappears after the first chunk
-                await storage.put("k1", b"replacement content")  # and a new one takes the name
+                await storage.delete_older_than(clock.now + 10**9)  # the sweep frees the name
+                await storage.put("k1", b"replacement content")  # and a new one takes it
 
         scope = {
             "type": "http",
@@ -1597,6 +1618,33 @@ def test_delete_older_than_boundary_is_strict(tmp_path):
         assert await storage.delete_older_than(1000.001) == 1
         assert await storage.stat("a") is None
         assert await storage.delete_older_than(1000.001) == 0
+
+    scenario(tmp_path, body)
+
+
+def test_a_deleted_key_stays_taken_until_the_sweep_removes_its_mark(tmp_path):
+    async def body(storage, client, clock):
+        clock.now = 1000.0
+        await storage.put("a", b"x")
+        clock.now = 2000.0
+        await storage.delete("a")
+        assert blob_names(tmp_path) == ["a"]  # the mark, aged from the delete
+        assert await storage.delete_older_than(2000.0) == 0
+        assert blob_names(tmp_path) == ["a"]
+        assert await storage.delete_older_than(2000.001) == 0  # removed, but not counted as a file
+        assert blob_names(tmp_path) == []
+        await storage.put("a", b"y")
+        assert await storage.read("a") == b"y"
+
+    scenario(tmp_path, body)
+
+
+def test_sweep_removes_a_mark_left_in_tmp(tmp_path):
+    async def body(storage, client, clock):
+        (tmp_dir(tmp_path) / HEX_NAME).symlink_to(".deleted")
+        (tmp_dir(tmp_path) / ("f" * 32)).symlink_to("elsewhere")
+        assert await storage.delete_older_than(clock.now) == 0
+        assert sorted(p.name for p in tmp_dir(tmp_path).iterdir()) == ["f" * 32]
 
     scenario(tmp_path, body)
 

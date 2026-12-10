@@ -3,6 +3,8 @@
 Layout under `root` (all directories 0700, all files 0600):
 
     blobs/<key>   committed, immutable files. A name appears here only when its bytes are complete.
+                  After `delete` it is a symlink to `.deleted`, which keeps the key taken until the
+                  sweep, so an upload URL for it cannot write a second time.
     tmp/<random>  uploads in progress, on the same file system so that a hard link can commit them.
 
 POSIX only: it relies on `O_NOFOLLOW`, hard links and directory fsync.
@@ -11,6 +13,7 @@ POSIX only: it relies on `O_NOFOLLOW`, hard links and directory fsync.
 from __future__ import annotations
 
 import base64
+import contextlib
 import errno
 import fcntl
 import hashlib
@@ -59,6 +62,8 @@ _MAX_URL_BYTES = 8192
 _CHUNK = 64 * 1024
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _OPEN_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+# Target of the symlink that `delete` leaves in place of a blob. It is never followed.
+_DELETED = ".deleted"
 
 _BASE_HEADERS = {
     "Cache-Control": "no-store",
@@ -200,6 +205,13 @@ class _Blob:
         fd, self.fd = self.fd, None
         if fd is not None:
             os.close(fd)
+
+
+def _is_deleted_mark(path: str) -> bool:
+    try:
+        return os.readlink(path) == _DELETED
+    except OSError:
+        return False  # missing, or not a symlink
 
 
 def _stored_ns(seconds: float) -> int:
@@ -498,15 +510,16 @@ class LocalFileStorage:
 
         The storage time is the mtime that the injected `clock` gave the file before it became
         visible, so a file stored exactly at `cutoff` is kept. Only regular files named like our
-        keys (in blobs/) or our temporary files (in tmp/) are touched: symlinks, directories and
-        unknown names are left alone. A download that already has a file open finishes normally.
+        keys (in blobs/) or our temporary files (in tmp/) are touched, plus the marks that `delete`
+        leaves (aged the same way, not counted): other symlinks, directories and unknown names are
+        left alone. A download that already has a file open finishes normally.
 
         Running uploads are never removed: each holds a flock on its temporary file, whether it
         is slow or belongs to another process using the same directory, and an abandoned file is
         one whose owner is gone and whose lock the kernel has dropped. (flock is reliable on local
         file systems, which is what this class is for.)
 
-        Deleting a blob frees its key. An upload token for that key must not be able to write
+        Removing a blob or a mark frees its key. An upload token for that key must not be able to write
         again, so call this only with a cutoff at least 3 hours before now. Upload URLs last at
         most 75 minutes, and the upload that stored the file ended before its token expired, so a
         blob older than the cutoff was stored with a token that has been expired for over an hour
@@ -694,10 +707,22 @@ class LocalFileStorage:
             blob.close()
 
     def _delete_sync(self, key: str) -> None:
-        try:
-            os.unlink(self._blob_path(key))  # removes a symlink itself and never its target
-        except FileNotFoundError:
+        # The name stays taken (as a symlink, which counts as no file) until the sweep removes it:
+        # an upload URL for this key may still be valid, and it allows one write only.
+        path = self._blob_path(key)
+        if not os.path.lexists(path) or _is_deleted_mark(path):
             return
+        mark = os.path.join(self._tmp, secrets.token_hex(16))
+        os.symlink(_DELETED, mark)
+        try:
+            ns = _stored_ns(self._clock())
+            os.utime(mark, ns=(ns, ns), follow_symlinks=False)  # the sweep ages it like a blob
+            os.replace(mark, path)  # replaces a symlink itself and never its target
+        except BaseException:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(mark)
+            raise
+        _fsync_dir(self._blobs)
         _fsync_dir(self._blobs)
 
     def _sweep_sync(self, cutoff_ns: int) -> tuple[int, int]:
@@ -726,7 +751,8 @@ class LocalFileStorage:
         path = os.path.join(self._blobs, name)
         try:
             before = os.lstat(path)  # lstat: a symlink is never a blob
-            if not stat_module.S_ISREG(before.st_mode) or before.st_mtime_ns >= cutoff_ns:
+            mark = stat_module.S_ISLNK(before.st_mode) and _is_deleted_mark(path)
+            if not (stat_module.S_ISREG(before.st_mode) or mark) or before.st_mtime_ns >= cutoff_ns:
                 return 0
             after = os.lstat(path)  # still the same file? (narrows a delete-and-store race)
             if (after.st_ino, after.st_dev, after.st_mtime_ns) != (
@@ -739,7 +765,7 @@ class LocalFileStorage:
         except FileNotFoundError:
             return 0  # gone already: not ours to count
         _fsync_dir(self._blobs)
-        return 1
+        return 0 if mark else 1
 
     def _remove_abandoned(self, name: str) -> None:
         path = os.path.join(self._tmp, name)
@@ -749,7 +775,9 @@ class LocalFileStorage:
             return
         except OSError as exc:
             if exc.errno in (errno.ELOOP, errno.EMLINK, errno.ENOTDIR):
-                return  # a symlink: not ours
+                if _is_deleted_mark(path):
+                    os.unlink(path)  # left by a delete that stopped before moving it into blobs/
+                return  # any other symlink: not ours
             raise
         try:
             info = os.fstat(fd)
