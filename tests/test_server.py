@@ -1252,6 +1252,31 @@ def test_accept_flow_and_the_question_on_the_wire(tmp_path):
     anyio.run(main)
 
 
+def test_a_handler_that_changes_its_arguments_can_still_be_answered(tmp_path):
+    async def main():
+        server, _ = build(tmp_path, graphs=False)
+
+        label_schema = schema(label={"type": "string"})
+
+        @server.tool("strip_label", description="Strips, then asks", input_schema=label_schema)
+        async def strip_label(call):
+            call.arguments["label"] = call.arguments["label"].strip()
+            call.ask("ok", FormRequest("Go?", CONFIRM))
+            return "done:" + call.arguments["label"]
+
+        async with serving(server) as rpc:
+            for label in ("demo", " demo "):
+                _, state, _ = await first_question(rpc, "strip_label", {"label": label})
+                final = await rpc.ok("strip_label", {"label": label}, state=state, answers={"ok": accept()})
+                assert text(final) == "done:demo", label
+            _, state, _ = await first_question(rpc, "strip_label", {"label": " demo "})
+            for args in ({"label": "other"}, {"label": "demo"}):
+                r = await rpc.tool("strip_label", args, state=state, answers={"ok": accept()})
+                assert r.status_code == 400 and error(r)["code"] == -32602, args
+
+    anyio.run(main)
+
+
 def test_decline_and_cancel(tmp_path):
     async def main():
         server, fx = build(tmp_path)

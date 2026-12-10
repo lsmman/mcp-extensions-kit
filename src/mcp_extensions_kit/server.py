@@ -67,6 +67,7 @@ from .contracts import (
     PROTOCOL_VERSION,
     SKILLS,
     TASKS,
+    Binding,
     CallInfo,
     Completed,
     ElicitAnswer,
@@ -1055,9 +1056,10 @@ class ExtensionServer:
             received = got
             run = _Run("file")
         else:
-            flow = await self._open_flow(info, params)
+            binding = info.binding  # before the handler, which may change call.arguments in place
+            flow = await self._open_flow(info, params, binding)
             if flow.missing is not None:
-                return await self._question(info, flow, flow.missing)
+                return await self._question(info, flow, flow.missing, binding)
             run = _Run("plain", flow_id=flow.id if flow.opened else None, exp=flow.exp, answers=flow.answers)
 
         async def consume() -> bool:
@@ -1068,7 +1070,7 @@ class ExtensionServer:
         if run.once_failed:
             raise invalid_params(_INVALID_STATE)
         if run.pause is not None and flow is not None:
-            return await self._question(info, flow, run.pause)
+            return await self._question(info, flow, run.pause, binding)
         if error is not None:
             if isinstance(error, FileInputError):
                 return text_result(str(error), is_error=True)
@@ -1122,11 +1124,11 @@ class ExtensionServer:
 
     # ---
 
-    async def _open_flow(self, info: CallInfo, params) -> _Flow:
+    async def _open_flow(self, info: CallInfo, params, binding: Binding) -> _Flow:
         if params.request_state is None:
             return _Flow(id=secrets.token_urlsafe(32), exp=self._clock() + _FLOW_TTL, rounds=0)
         try:
-            payload = self._codec.open(ASK_PURPOSE, params.request_state, binding=info.binding)
+            payload = self._codec.open(ASK_PURPOSE, params.request_state, binding=binding)
             flow = _Flow.from_payload(payload)
         except (InvalidState, KeyError, TypeError, ValueError):
             raise invalid_params(_INVALID_STATE) from None
@@ -1144,7 +1146,9 @@ class ExtensionServer:
         flow.answers[key] = {"digest": wire_digest, "answer": answer.to_json()}
         return flow
 
-    async def _question(self, info: CallInfo, flow: _Flow, pending: tuple[str, JSON, str]) -> JSON:
+    async def _question(
+        self, info: CallInfo, flow: _Flow, pending: tuple[str, JSON, str], binding: Binding
+    ) -> JSON:
         key, wire, wire_digest = pending
         if flow.missing is not None:
             rounds, state = flow.rounds, None  # the same question again, with the same state
@@ -1164,7 +1168,7 @@ class ExtensionServer:
                 "pending": {"key": key, "wire": wire, "digest": wire_digest},
             }
             try:
-                state = self._codec.seal(ASK_PURPOSE, payload, binding=info.binding, expires_at=flow.exp)
+                state = self._codec.seal(ASK_PURPOSE, payload, binding=binding, expires_at=flow.exp)
             except ValueError as exc:
                 if not _is_size_error(exc):
                     raise
