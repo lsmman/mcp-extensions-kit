@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import time
+import types
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -1205,19 +1206,27 @@ async def test_two_managers_never_run_one_task_twice_at_once(db_path):
 
 
 @anyio_test
-async def test_a_live_lease_is_renewed_and_keeps_other_managers_away(db_path):
+async def test_a_live_lease_is_renewed_and_keeps_other_managers_away(db_path, clock, monkeypatch):
+    """Both clocks are fake and move a third of a lease per renewal, so a slow machine cannot expire it.
+
+    The store's lease (wall clock) and A's watchdog (monotonic clock) only see time that the test
+    advances, and the test advances it only after a renewal has finished.
+    """
+    monkeypatch.setattr(tasks, "time", types.SimpleNamespace(time=clock, monotonic=clock))
     hold = Hold()
     other_runner = Runner(finish_now)
-    async with open_store(db_path, time.time) as store_a, open_store(db_path, time.time) as store_b:
-        a = make_manager(store_a, {"job": Runner(hold)}, time.time, lease_seconds=0.3)
-        b = make_manager(store_b, {"job": other_runner}, time.time, lease_seconds=0.3)
+    async with open_store(db_path, clock) as store_a, open_store(db_path, clock) as store_b:
+        a = make_manager(store_a, {"job": Runner(hold)}, clock, lease_seconds=0.3)
+        b = make_manager(store_b, {"job": other_runner}, clock, lease_seconds=0.3)
         async with a.run():
             task_id = (await a.create(call()))["taskId"]
             with anyio.fail_after(WAIT):
                 await hold.entered.wait()
             async with b.run():
-                await store_a.wait_done("renew_lease", 5)  # several lease lengths have passed
-                assert store_a.results["renew_lease"][:5] == [True] * 5
+                for count in range(1, 10):  # 0.9 s of fake time: three lease lengths
+                    await store_a.wait_done("renew_lease", count)
+                    clock.advance(0.1)
+                assert store_a.results["renew_lease"][:9] == [True] * 9
                 assert not other_runner.calls and not hold.cancelled.is_set()
                 hold.release.set()
                 await wait_status(store_a, task_id, "alice", "completed")
