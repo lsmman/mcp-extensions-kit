@@ -29,6 +29,51 @@ jobs:
       - run: uv run --locked pytest
       - run: uv run --locked ruff check .
 
+  # The test job installs the package in editable mode, which reads src/ directly, so it
+  # cannot see a file missing from the built wheel or sdist. Build both and check them.
+  build:
+    name: Build distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      # uv builds the sdist first and the wheel from it, so a file missing from the
+      # sdist also breaks the wheel checks below.
+      - run: uv build -o dist
+      - run: uvx twine==7.0.0 check --strict dist/*
+      - name: Check every package file is in the wheel and the sdist
+        run: |
+          python3 - <<'EOF'
+          import glob, subprocess, sys, tarfile, zipfile
+
+          [wheel] = glob.glob("dist/*.whl")
+          [sdist] = glob.glob("dist/*.tar.gz")
+          wheel_names = set(zipfile.ZipFile(wheel).namelist())
+          with tarfile.open(sdist) as tar:
+              sdist_names = {name.split("/", 1)[1] for name in tar.getnames() if "/" in name}
+          files = subprocess.run(
+              ["git", "ls-files", "src/mcp_extensions_kit"], capture_output=True, text=True, check=True
+          ).stdout.split()
+          if "src/mcp_extensions_kit/py.typed" not in files:
+              sys.exit("src/mcp_extensions_kit/py.typed is not committed")
+          missing = [f"wheel: {f}" for f in files if f.removeprefix("src/") not in wheel_names]
+          missing += [f"sdist: {f}" for f in files if f not in sdist_names]
+          if missing:
+              sys.exit("missing from the built files:\n" + "\n".join(missing))
+          print(f"{len(files)} package files found in {wheel} and {sdist}")
+          EOF
+      - name: Install the wheel in a new virtual environment and import it
+        run: |
+          uv venv --python 3.13 "$RUNNER_TEMP/wheel-venv"
+          uv pip install --python "$RUNNER_TEMP/wheel-venv/bin/python" dist/*.whl
+          cd "$RUNNER_TEMP"
+          wheel-venv/bin/python -c "import mcp_extensions_kit; print(mcp_extensions_kit.__file__)"
+
   # Mount the kit's servers with a real third-party client, openai/mcpfs, over Linux FUSE.
   # Not part of the CI aggregate below: it builds an external Rust project, so it reports
   # on its own and does not block merges.
@@ -82,13 +127,16 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: test
+    needs: [test, build]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Require every test job to succeed
+      - name: Require every test and build job to succeed
         env:
-          RESULT: ${{ needs.test.result }}
+          TEST: ${{ needs.test.result }}
+          BUILD: ${{ needs.build.result }}
         run: |
-          echo "test: $RESULT"
-          test "$RESULT" = success
+          echo "test: $TEST"
+          echo "build: $BUILD"
+          test "$TEST" = success
+          test "$BUILD" = success
