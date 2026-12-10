@@ -244,6 +244,33 @@ async def test_opening_a_second_store_keeps_the_first_connections_file_lock(
         assert lock_seen_from_another_process(db_path) == "locked"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need extra rights on Windows")
+@anyio_test
+async def test_a_dangling_symlink_as_the_database_path_is_refused_clearly(tmp_path, clock):
+    target = tmp_path / "volume" / "tasks.db"
+    target.parent.mkdir()
+    link = tmp_path / "tasks.db"
+    link.symlink_to(target)
+    async with open_store(link, clock) as store:
+        with pytest.raises(ValueError, match="symlink"):
+            await store.delete_expired()
+    assert not target.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need extra rights on Windows")
+@anyio_test
+async def test_a_symlink_to_an_existing_database_file_still_works(tmp_path, clock):
+    target = tmp_path / "volume" / "tasks.db"
+    target.parent.mkdir()
+    target.touch(mode=0o644)
+    link = tmp_path / "tasks.db"
+    link.symlink_to(target)
+    async with open_store(link, clock) as store:
+        await store.create_task(record())
+        assert await store.get_task("t1", "alice") is not None
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
 @anyio_test
 async def test_connection_settings(db_path, clock):
     async with open_store(db_path, clock) as store:

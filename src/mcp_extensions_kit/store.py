@@ -147,11 +147,20 @@ def prepare_owner_only_file(path: Path) -> None:
     changed by path and never opened. A new file is created and closed under a lock, and callers
     connect only after this returns, so no other caller can connect to the new file before the
     close. A connection opened some other way is not covered.
+
+    A symlink to an existing file is followed. A symlink whose target does not exist raises
+    `ValueError`: the file is never created through a symlink, as elsewhere in this library.
     """
     with _PREPARE_LOCK:
         try:
             fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
+            # O_EXCL fails on any symlink, even one whose target is missing.
+            if os.path.islink(path) and not os.path.exists(path):
+                raise ValueError(
+                    f"{path} is a symlink to a file that does not exist; "
+                    "create the target file first or use a plain path"
+                ) from None
             os.chmod(path, 0o600)
             return
         try:
@@ -161,7 +170,11 @@ def prepare_owner_only_file(path: Path) -> None:
 
 
 class SQLiteStore:
-    """A `Store` kept in one SQLite file (WAL, synchronous=FULL), safe across threads and processes."""
+    """A `Store` kept in one SQLite file (WAL, synchronous=FULL), safe across threads and processes.
+
+    `path` may be a symlink to an existing file. A symlink whose target does not exist is refused
+    with `ValueError` on first use.
+    """
 
     def __init__(self, path: str | Path, *, clock: Callable[[], float] = time.time) -> None:
         self._path = Path(path)

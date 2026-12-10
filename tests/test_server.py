@@ -2979,6 +2979,22 @@ def test_opening_the_checkpointer_keeps_other_connections_file_lock(tmp_path, lo
     anyio.run(main)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need extra rights on Windows")
+def test_a_dangling_symlink_as_the_checkpointer_path_is_refused_clearly(tmp_path):
+    target = tmp_path / "volume" / "checkpoints.db"
+    target.parent.mkdir()
+    link = tmp_path / "checkpoints.db"
+    link.symlink_to(target)
+
+    async def main():
+        with pytest.raises(ValueError, match="symlink"):
+            async with server_module._open_checkpointer(link):
+                raise AssertionError("must not open")
+
+    anyio.run(main)
+    assert not target.exists()
+
+
 def test_cancelling_the_app_closes_everything_without_hanging(tmp_path, monkeypatch):
     events: list[str] = []
     record_lifespan(monkeypatch, events)
