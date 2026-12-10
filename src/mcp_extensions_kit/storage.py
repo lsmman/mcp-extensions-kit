@@ -723,7 +723,6 @@ class LocalFileStorage:
                 os.unlink(mark)
             raise
         _fsync_dir(self._blobs)
-        _fsync_dir(self._blobs)
 
     def _sweep_sync(self, cutoff_ns: int) -> tuple[int, int]:
         deleted = failed = 0
@@ -735,7 +734,7 @@ class LocalFileStorage:
                     failed += 1
             for name in self._names(self._tmp, _TMP_NAME):
                 try:
-                    self._remove_abandoned(name)
+                    self._remove_abandoned(name, cutoff_ns)
                 except OSError:
                     failed += 1
         except OSError:
@@ -767,7 +766,7 @@ class LocalFileStorage:
         _fsync_dir(self._blobs)
         return 0 if mark else 1
 
-    def _remove_abandoned(self, name: str) -> None:
+    def _remove_abandoned(self, name: str, cutoff_ns: int) -> None:
         path = os.path.join(self._tmp, name)
         try:
             fd = os.open(path, _OPEN_READ)
@@ -775,8 +774,10 @@ class LocalFileStorage:
             return
         except OSError as exc:
             if exc.errno in (errno.ELOOP, errno.EMLINK, errno.ENOTDIR):
-                if _is_deleted_mark(path):
-                    os.unlink(path)  # left by a delete that stopped before moving it into blobs/
+                # A mark left by a delete that stopped before moving it into blobs/. Only an old
+                # one: a delete still running owns a fresh mark until it moves it.
+                if _is_deleted_mark(path) and os.lstat(path).st_mtime_ns < cutoff_ns:
+                    os.unlink(path)
                 return  # any other symlink: not ours
             raise
         try:

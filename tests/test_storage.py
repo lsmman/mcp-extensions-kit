@@ -1639,12 +1639,19 @@ def test_a_deleted_key_stays_taken_until_the_sweep_removes_its_mark(tmp_path):
     scenario(tmp_path, body)
 
 
-def test_sweep_removes_a_mark_left_in_tmp(tmp_path):
+def test_sweep_removes_only_an_old_mark_left_in_tmp(tmp_path):
+    def mark(name, target, seconds):
+        path = tmp_dir(tmp_path) / name
+        path.symlink_to(target)
+        ns = int(seconds * 1_000_000_000)
+        os.utime(path, ns=(ns, ns), follow_symlinks=False)
+
     async def body(storage, client, clock):
-        (tmp_dir(tmp_path) / HEX_NAME).symlink_to(".deleted")
-        (tmp_dir(tmp_path) / ("f" * 32)).symlink_to("elsewhere")
-        assert await storage.delete_older_than(clock.now) == 0
-        assert sorted(p.name for p in tmp_dir(tmp_path).iterdir()) == ["f" * 32]
+        mark(HEX_NAME, ".deleted", 1000.0)  # old: its delete stopped long ago
+        mark("e" * 32, ".deleted", 2000.0)  # fresh: a delete may still be moving it
+        mark("f" * 32, "elsewhere", 1000.0)  # not ours
+        assert await storage.delete_older_than(1500.0) == 0
+        assert sorted(p.name for p in tmp_dir(tmp_path).iterdir()) == ["e" * 32, "f" * 32]
 
     scenario(tmp_path, body)
 
