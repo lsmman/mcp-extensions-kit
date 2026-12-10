@@ -212,6 +212,15 @@ def test_public_url_rejects_unsafe_values(tmp_path, bad):
         make_storage(tmp_path, public_url=bad)
 
 
+@pytest.mark.parametrize(
+    "path",
+    ["/mcp/..", "/mcp/.", "/mcp/%2e%2e", "/mcp/.%2E", "/mcp/%2E.", "/mcp/%2e", "/mcp/%2E%2e/x"],
+)
+def test_public_url_rejects_literal_and_encoded_dot_segments(tmp_path, path):
+    with pytest.raises(ValueError, match="dot segments"):
+        make_storage(tmp_path, public_url=f"https://files.example.com{path}")
+
+
 def test_purposes_are_distinct():
     assert UPLOAD_PURPOSE != DOWNLOAD_PURPOSE
 

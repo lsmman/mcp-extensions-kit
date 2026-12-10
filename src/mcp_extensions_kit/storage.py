@@ -116,7 +116,8 @@ def _normalise_public_url(value: Any) -> str:
     if parts.scheme == "http" and host not in _LOCAL_HOSTS:
         raise ValueError("public_url may use http only for localhost")
     path = parts.path.rstrip("/")
-    if any(segment in (".", "..") for segment in path.split("/")):
+    # URL parsers treat "%2e" as ".", so check segments with it decoded.
+    if any(segment.lower().replace("%2e", ".") in (".", "..") for segment in path.split("/")):
         raise ValueError("public_url path must not contain dot segments")
     return f"{parts.scheme}://{parts.netloc}{path}"
 
