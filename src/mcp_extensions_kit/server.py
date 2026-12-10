@@ -307,8 +307,8 @@ def _annotations(value: Any, default: types.ToolAnnotations | None) -> types.Too
         raise ValueError("annotations are not valid ToolAnnotations") from None
 
 
-def _parse_public_url(value: Any) -> tuple[str, str]:
-    """(host without port, netloc) of the public URL. Raises ValueError for anything unsafe."""
+def _parse_public_url(value: Any) -> tuple[str, str, str]:
+    """(scheme, host without port, netloc) of the public URL. Raises ValueError for anything unsafe."""
     if not isinstance(value, str) or not value.isascii() or not value.isprintable() or " " in value:
         raise ValueError("public_url must be printable ASCII")
     parts = urlsplit(value)
@@ -318,7 +318,7 @@ def _parse_public_url(value: Any) -> tuple[str, str]:
     parts.port  # noqa: B018 - raises ValueError for an invalid port
     if parts.scheme == "http" and host not in _LOCAL_HOSTS:
         raise ValueError("public_url may use http only for localhost")
-    return host, parts.netloc
+    return parts.scheme, host, parts.netloc
 
 
 def _is_size_error(exc: ValueError) -> bool:
@@ -493,7 +493,7 @@ class ExtensionServer:
     ) -> None:
         if not isinstance(name, str) or not name:
             raise ValueError("name must be a non-empty string")
-        self._public_host, self._public_netloc = _parse_public_url(public_url)
+        self._public_scheme, self._public_host, self._public_netloc = _parse_public_url(public_url)
         self._name, self._version, self._instructions, self._clock = name, version, instructions, clock
         self._codec = StateCodec(keys, clock=clock)
         self._data_dir = Path(data_dir).absolute()
@@ -687,7 +687,7 @@ class ExtensionServer:
 
     def _security(self, given: TransportSecuritySettings | None) -> TransportSecuritySettings:
         hosts = [self._public_netloc]
-        origins = [f"{'http' if self._public_host in _LOCAL_HOSTS else 'https'}://{self._public_netloc}"]
+        origins = [f"{self._public_scheme}://{self._public_netloc}"]
         if given is None and self._public_host in _LOCAL_HOSTS:
             hosts += ["127.0.0.1:*", "localhost:*", "[::1]:*"]
             origins += ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]

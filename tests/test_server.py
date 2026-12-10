@@ -925,6 +925,30 @@ def test_dns_rebinding_protection_stays_on_and_allows_the_public_host(tmp_path):
     anyio.run(custom)
 
 
+@pytest.mark.parametrize(
+    "public,origin,status",
+    [
+        ("https://127.0.0.1:8443", None, 200),
+        ("https://127.0.0.1:8443", "https://127.0.0.1:8443", 200),
+        ("https://127.0.0.1:8443", "https://other.example", 403),
+        ("https://127.0.0.1:8443", "https://127.0.0.1:9999", 403),
+        ("https://127.0.0.1:8443", "https://localhost:8443", 403),
+        ("http://127.0.0.1:8443", "http://127.0.0.1:8443", 200),
+        ("http://127.0.0.1:8443", "https://127.0.0.1:8443", 403),
+        ("http://127.0.0.1:8443", "https://other.example", 403),
+    ],
+)
+def test_local_public_url_accepts_its_own_origin_only(tmp_path, public, origin, status):
+    server, _ = build(tmp_path, public=public)
+    headers = {} if origin is None else {"Origin": origin}
+
+    async def main():
+        async with serving(server, base=public) as rpc:
+            assert (await rpc.send("server/discover", headers=headers)).status_code == status
+
+    anyio.run(main)
+
+
 # --- Capabilities and listing -----------------------------------------------------------------------
 
 
