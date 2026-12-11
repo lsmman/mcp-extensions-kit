@@ -104,7 +104,10 @@ def running_server(data_dir: Path, key: str, port: int, *, compare_replay=False)
 
 
 async def ready(port, child):
-    with anyio.fail_after(8):
+    # Importing the example server can take several seconds on a loaded CI worker.
+    # Keep polling for readiness, but leave the child-exit check inside the loop so
+    # a process that terminates early still fails with its exit status.
+    with anyio.fail_after(30):
         while True:
             if child.poll() is not None:
                 pytest.fail(f"Allocation server exited with status {child.returncode}.")
