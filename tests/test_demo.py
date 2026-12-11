@@ -85,13 +85,11 @@ def test_demo_exit_status(monkeypatch, capsys, target, field):
     client_class = httpx.Client
     transport = httpx.MockTransport(respond)
     monkeypatch.setattr(httpx, "Client", lambda **kwargs: client_class(transport=transport, **kwargs))
-    with client_class(transport=transport) as download_client:
-        monkeypatch.setattr(httpx, "get", download_client.get)
-        status = 0
-        try:
-            runpy.run_path(str(DEMO_CLIENT), run_name="__main__")
-        except SystemExit as exc:
-            status = exc.code
+    status = 0
+    try:
+        runpy.run_path(str(DEMO_CLIENT), run_name="__main__")
+    except SystemExit as exc:
+        status = exc.code
 
     assert status == (0 if target is None else 1)
     output = capsys.readouterr().out
