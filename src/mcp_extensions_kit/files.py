@@ -205,6 +205,11 @@ def _parse_one(arg: str, value: Any, spec: FileSpec) -> _Meta:
     if not _accepted(mime_type, spec.accept):
         raise _reject(arg, "this file type is not accepted")
     size = value.get("size")
+    # JSON has one number type: an integral float (for example 5.0 or 5e0)
+    # represents the same byte count as the integer 5. Booleans and fractions
+    # are still invalid sizes.
+    if isinstance(size, float) and math.isfinite(size) and size.is_integer():
+        size = int(size)
     if not _is_int(size) or size < 0:
         raise _reject(arg, "invalid size")
     if size > spec.max_size:

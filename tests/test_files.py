@@ -299,7 +299,6 @@ BAD_METADATA = {
     "mime outside accept": changed(BASE, mimeType="text/CANARY"),
     "size missing": changed(BASE, size=MISSING),
     "size bool": changed(BASE, size=True),
-    "size float whole": changed(BASE, size=5.0),
     "size float": changed(BASE, size=1.5),
     "size negative": changed(BASE, size=-1),
     "size above max": changed(BASE, size=1001),
@@ -362,6 +361,43 @@ def test_size_equal_to_max_size_is_accepted():
     env = Env()
     call = make_call({"file": file_obj(b"x" * 1000)})
     assert env.receive(call, {"file": SPEC})["resultType"] == "upload_required"
+
+
+def test_integral_float_size_is_normalised_for_upload_metadata():
+    env = Env()
+    call = make_call({"file": changed(file_obj(b"hello"), size=5.0)})
+    result = env.receive(call, {"file": SPEC})
+    assert result["resultType"] == "upload_required"
+    assert env.storage.target_calls[0]["size"] == 5
+
+
+@pytest.mark.parametrize(
+    ("first_size", "second_size"),
+    [
+        (5, 5.0),   # integer on the first call, integral float on retry
+        (5.0, 5),   # integral float on the first call, integer on retry
+        (5.0, 5.0), # includes the JSON exponent spelling 5e0
+    ],
+)
+def test_integral_float_size_notation_can_change_between_upload_calls(first_size, second_size):
+    env = Env()
+    first_arguments = {"file": changed(file_obj(b"hello"), size=first_size), "folder": "x"}
+    first_call_info = make_call(first_arguments)
+    result = env.receive(first_call_info, {"file": SPEC})
+    env.stage(result, {"f1": b"hello"})
+
+    retry_arguments = {"file": changed(file_obj(b"hello"), size=second_size), "folder": "x"}
+    retry_call = make_call(retry_arguments)
+    completed = env.receive(retry_call, {"file": SPEC}, result["requestState"])
+
+    assert completed == {"file": ReceivedFile("a.pdf", "application/pdf", b"hello")}
+
+
+def test_empty_file_accepts_zero_as_an_integral_float():
+    env = Env()
+    call = make_call({"file": changed(file_obj(b""), size=0.0)}, caps={})
+    received = env.receive(call, {"file": SPEC})
+    assert received == {"file": ReceivedFile("a.pdf", "application/pdf", b"")}
 
 
 def test_unknown_properties_are_ignored():
