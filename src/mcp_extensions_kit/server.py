@@ -930,11 +930,16 @@ class ExtensionServer:
             ):
                 continue
             runner = self._runners.get(graph)
-            if runner is not None:
-                await runner.delete(run_id)
-            else:
-                # The tool was renamed or removed, so no runner uses this thread any more.
-                await saver.adelete_thread(thread)
+            # Each run is deleted on its own, as _delete_run_everywhere does: one thread that keeps
+            # failing must not keep every other abandoned run in the list.
+            try:
+                if runner is not None:
+                    await runner.delete(run_id)
+                else:
+                    # The tool was renamed or removed, so no runner uses this thread any more.
+                    await saver.adelete_thread(thread)
+            except Exception as exc:
+                logger.warning("could not delete an abandoned inline run (%s)", type(exc).__name__)
 
     # ---
 

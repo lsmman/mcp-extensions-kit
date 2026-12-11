@@ -42,7 +42,7 @@ from mcp_extensions_kit import server as server_module
 from mcp_extensions_kit.contracts import FILES, SKILLS, TASKS
 from mcp_extensions_kit.elicitation import FormRequest, UrlRequest
 from mcp_extensions_kit.files import FileInputError, FileSpec, OutputFile
-from mcp_extensions_kit.graph import ask_user
+from mcp_extensions_kit.graph import GraphRunner, ask_user
 from mcp_extensions_kit.server import ExtensionServer, ToolOutput
 
 PV = "2026-07-28"
@@ -1995,6 +1995,44 @@ def test_abandoned_inline_runs_are_cleaned_up_after_a_restart(tmp_path):
             assert checkpoint_rows(tmp_path) == 0, "abandoned for good: deleted at startup"
 
     anyio.run(main)
+
+
+def thread_ids(tmp_path: Path, data: str = "data") -> set[str]:
+    db = tmp_path / data / "checkpoints.db"
+    if not db.exists():
+        return set()
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        return {r[0] for r in conn.execute("select distinct thread_id from checkpoints")}
+
+
+def test_one_failed_inline_cleanup_does_not_stop_the_rest(tmp_path, monkeypatch, caplog):
+    watch_logs(caplog)
+
+    async def main():
+        clock = Clock()
+        server, fx = build(tmp_path, clock=clock)
+        async with serving(server) as rpc:
+            for _ in range(3):
+                await rpc.ok("plan_inline", {"topic": "x"})  # asks, and nobody ever answers
+        assert len(thread_ids(tmp_path)) == 3
+        clock.now += server_module._INLINE_RUN_TTL + server_module._TOKEN_GRACE + 10
+        real, attempted = GraphRunner.delete, []
+
+        async def flaky(self, run_id):
+            attempted.append(run_id)
+            if len(attempted) == 1:
+                raise sqlite3.OperationalError("database is locked")  # one run keeps failing
+            await real(self, run_id)
+
+        monkeypatch.setattr(GraphRunner, "delete", flaky)
+        server2, _ = build(tmp_path, clock=clock, fx=fx)
+        async with serving(server2):
+            pass  # the cleanup pass runs at startup, before the first request
+        assert len(attempted) == 3, "every abandoned run is attempted"
+        assert len(thread_ids(tmp_path)) == 1, "only the run whose delete failed is left"
+
+    anyio.run(main)
+    assert "could not delete an abandoned inline run (OperationalError)" in caplog.text
 
 
 def test_abandoned_inline_runs_are_cleaned_up_after_the_tool_is_renamed(tmp_path):
