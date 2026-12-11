@@ -85,7 +85,7 @@ from .elicitation import FormRequest, UrlRequest, parse_answer, require_modes
 from .files import FileInputError, FileManager, FileSpec, OutputFile, ReceivedFile
 from .graph import GraphRunner, _check_graph_version
 from .skills import SkillCatalog
-from .state import InvalidState, StateCodec
+from .state import InvalidState, StateCodec, StateTooLarge
 from .storage import LocalFileStorage
 from .store import SQLiteStore, prepare_owner_only_file
 from .tasks import TaskManager
@@ -327,11 +327,6 @@ def _parse_public_url(value: Any) -> tuple[str, str, str]:
     if parts.scheme == "http" and host not in _LOCAL_HOSTS:
         raise ValueError("public_url may use http only for localhost")
     return parts.scheme, host, parts.netloc
-
-
-def _is_size_error(exc: ValueError) -> bool:
-    """StateCodec.seal's own message for a token that is too long (it has no separate type)."""
-    return str(exc) == "state is too large"
 
 
 def _modern(version: str) -> bool:
@@ -1207,9 +1202,7 @@ class ExtensionServer:
             }
             try:
                 state = self._codec.seal(ASK_PURPOSE, payload, binding=binding, expires_at=flow.exp)
-            except ValueError as exc:
-                if not _is_size_error(exc):
-                    raise
+            except StateTooLarge:
                 return text_result("The question state is too large to send.", is_error=True)
         return {"resultType": "input_required", "inputRequests": {key: wire}, "requestState": state}
 
@@ -1303,11 +1296,12 @@ class ExtensionServer:
         except MCPError:
             await self._forget(runner, run_id)  # a question that cannot be shown can never be answered
             raise
-        except ValueError as exc:
+        except StateTooLarge:
             await self._forget(runner, run_id)
-            if not _is_size_error(exc):
-                raise
             return text_result("The question state is too large to send.", is_error=True)
+        except ValueError:
+            await self._forget(runner, run_id)
+            raise
         return {"resultType": "input_required", "inputRequests": outcome.requests, "requestState": state}
 
     @staticmethod

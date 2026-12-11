@@ -6,7 +6,7 @@ import pytest
 
 from mcp_extensions_kit import state as state_module
 from mcp_extensions_kit.contracts import Binding
-from mcp_extensions_kit.state import InvalidState, StateCodec
+from mcp_extensions_kit.state import InvalidState, StateCodec, StateTooLarge
 
 KEY_A = bytes(range(32))
 KEY_B = bytes(range(100, 132))
@@ -198,11 +198,13 @@ def test_seal_rejects_a_payload_that_is_not_a_json_object():
 # --- Size limit -------------------------------------------------------------
 
 
-def test_seal_raises_value_error_at_the_size_limit_without_leaking():
+def test_seal_raises_typed_size_error_at_the_limit_without_leaking():
     codec, _ = make()
     big = {"blob": SECRET * 4000}
-    with pytest.raises(ValueError) as info:
+    with pytest.raises(StateTooLarge) as info:
         seal(codec, big)
+    assert isinstance(info.value, ValueError)
+    assert str(info.value) == "state is too large"
     assert SECRET not in str(info.value)
 
 

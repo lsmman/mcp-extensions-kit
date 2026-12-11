@@ -32,6 +32,10 @@ class InvalidState(Exception):
     """Expired, tampered, mismatched or malformed state. The message never says which."""
 
 
+class StateTooLarge(ValueError):
+    """A state token exceeds the protocol's maximum length."""
+
+
 def _key_id(key: bytes) -> str:
     # A hash, not a slice of the key: the id is public and must not help recover the key.
     return hashlib.sha256(b"mcp-extensions-kit/state-key-id/v1" + key).hexdigest()[:_KEY_ID_LENGTH]
@@ -91,7 +95,7 @@ class StateCodec:
         sealed = nonce + self._keys[self._primary_id].encrypt(nonce, plaintext, aad)
         token = f"{_VERSION}.{self._primary_id}.{base64.urlsafe_b64encode(sealed).rstrip(b'=').decode()}"
         if len(token) >= _MAX_TOKEN_LENGTH:
-            raise ValueError("state is too large")
+            raise StateTooLarge("state is too large")
         return token
 
     def open(self, purpose: str, token: str, *, binding: Binding) -> JSON:
